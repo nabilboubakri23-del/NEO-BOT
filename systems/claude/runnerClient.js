@@ -27,9 +27,14 @@ async function call(path, { method = 'GET', body, timeoutMs = 90_000 } = {}) {
     const text = await res.text();
     let data;
     try { data = JSON.parse(text); } catch { data = { text }; }
-    if (res.status === 401) throw new UserError('Claude runner refused the secret (check RUNNER_SECRET).');
+    const host = new URL(url).host;
+    if (res.status === 401) {
+        throw new UserError(path === '/ping'
+            ? `${host} answered 401: RUNNER_URL does not point to claude-runner (remove RUNNER_URL to use the default).`
+            : `Claude runner at ${host} refused the secret (check RUNNER_SECRET).`);
+    }
     if (res.status === 409) throw new UserError('Claude is busy with another task. Use .claude status or .claude cancel.');
-    if (!res.ok) throw new UserError(`Claude runner error ${res.status}: ${data.error || text.slice(0, 200)}`);
+    if (!res.ok) throw new UserError(`Claude runner (${host}) error ${res.status}: ${data.error || text.slice(0, 200)}`);
     return data;
 }
 

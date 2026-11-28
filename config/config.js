@@ -121,8 +121,8 @@ const config = Object.freeze({
 
     claudeRunner: Object.freeze({
         // Remote Claude Code service that edits this repository (.claude). Off until RUNNER_SECRET is set.
-        url: (process.env.RUNNER_URL || 'https://claude-runner.onrender.com').replace(/\/+$/, ''),
-        secret: process.env.RUNNER_SECRET || '',
+        url: ((process.env.RUNNER_URL || '').trim() || 'https://claude-runner.onrender.com').replace(/\/+$/, ''),
+        secret: (process.env.RUNNER_SECRET || '').trim(),
         pollMs: toInt(process.env.RUNNER_POLL_MS, 15000),
         maxWatchMs: toInt(process.env.RUNNER_MAX_WATCH_MIN, 40) * 60 * 1000
     }),
