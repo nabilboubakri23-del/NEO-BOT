@@ -1,0 +1,117 @@
+import config from '../../config/config.js';
+import { box, success, failure, notice, formatDuration } from '../../utils/formatter.js';
+import { UsageError } from '../../utils/errors.js';
+import { runner, isConfigured } from '../../systems/claude/runnerClient.js';
+import { watchJob, isWatching, stopWatching } from '../../systems/claude/jobWatcher.js';
+
+/**
+ * Talk to Claude Code (claude-runner) from WhatsApp. Creator only.
+ *   .claude <task>        Claude edits the bot repo and pushes (the bot then redeploys)
+ *   .claude free <task>   same, on the free fallback models only
+ *   .claude status        what Claude is doing / last result
+ *   .claude on            wake the runner (it sleeps when idle)
+ *   .claude off           stop the running task
+ *   .claude retry         try FreeModel again after a fallback cooldown
+ * Long text or code: reply to that message with .claude <what to do with it>.
+ */
+
+const P = config.bot.prefix;
+const CMD = `${P}claude`;
+
+const help = () => notice('CLAUDE', [
+    `${CMD} <task>  run a task on the bot code`,
+    `${CMD} free <task>  free models only`,
+    `${CMD} status  progress / last result`,
+    `${CMD} on  wake Claude`,
+    `${CMD} off  stop the running task`,
+    `${CMD} retry  use FreeModel again`,
+    '',
+    'Long code: reply to it with',
+    `${CMD} <what to do with it>`
+]);
+
+const resultLines = (r) => {
+    if (!r) return ['No finished task yet.'];
+    return [
+        `Exit: ${r.exit_code === 0 ? '0 ✅' : `${r.exit_code} ❌`}`,
+        ...(r.duration_s ? [`Time: ${formatDuration(r.duration_s * 1000)}`] : []),
+        `Commit: ${r.commit || 'no changes pushed'}`,
+        ...(r.result ? ['', r.result.slice(0, 2500)] : [])
+    ];
+};
+
+const report = (sock, message) => async (result, _status, reason) => {
+    const text = reason
+        ? failure('CLAUDE', [`Stopped watching: ${reason}.`, `Check later with ${CMD} status.`])
+        : (result?.exit_code === 0 ? success : failure)('CLAUDE', [
+            ...resultLines(result),
+            ...(result?.commit ? ['', 'The bot redeploys with this change in a few minutes.'] : [])
+        ]);
+    await sock.sendMessage(message.chat, { text }, { quoted: message.raw }).catch(() => {});
+};
+
+async function start(sock, message, prompt, provider) {
+    const res = await runner.run(prompt, { provider });
+    await message.reply(box('CLAUDE', [
+        `🚀 Task started (${provider === 'fallback' ? 'free models' : res.model || 'default model'}).`,
+        'I will reply here when it finishes.',
+        `Progress: ${CMD} status`
+    ]));
+    watchJob(report(sock, message));
+}
+
+const actions = {
+    async status(sock, message) {
+        const st = await runner.status();
+        const lines = st.busy
+            ? [`⏳ Working for ${st.running_minutes} min`, `Task: ${String(st.task || '').slice(0, 300)}`]
+            : ['💤 Idle', '', ...resultLines(st.last_result)];
+        lines.push('', `AI: ${st.ai?.active || 'unknown'}`);
+        await message.reply(box('CLAUDE STATUS', lines));
+    },
+    async on(sock, message) {
+        await runner.wake();
+        await message.reply(success('CLAUDE', ['Claude runner is awake and ready.']));
+    },
+    async off(sock, message) {
+        const res = await runner.cancel();
+        stopWatching();
+        await message.reply(success('CLAUDE', [res.status || 'Cancel sent.']));
+    },
+    async retry(sock, message) {
+        const res = await runner.retryPrimary();
+        await message.reply(success('CLAUDE', [res.status || 'FreeModel will be tried next.']));
+    }
+};
+const ALIASES = { wake: 'on', start: 'on', cancel: 'off', stop: 'off', st: 'status' };
+
+export default {
+    name: 'claude',
+    aliases: ['cc', 'كلود'],
+    category: 'owner',
+    description: 'Give Claude Code tasks on the bot code from WhatsApp.',
+    usage: '<task> | status | on | off | free <task> | retry',
+    examples: ['status', 'add a .ping2 command that replies pong'],
+    permission: 'creator',
+    cooldown: 5,
+    async execute(sock, message, args, ctx) {
+        if (!isConfigured()) {
+            return message.reply(failure('CLAUDE', ['Not set up yet.', 'Add RUNNER_SECRET to the bot environment on Render.']));
+        }
+        const text = [ctx.argsText, ctx.body].filter(Boolean).join('\n').trim();
+        const first = (args[0] || '').toLowerCase();
+        const action = ALIASES[first] || first;
+
+        if (!text && !message.quoted?.text) return message.reply(help());
+        if (actions[action] && args.length === 1) return actions[action](sock, message);
+        if (first === 'help') return message.reply(help());
+
+        const free = first === 'free';
+        let prompt = free ? text.slice(text.toLowerCase().indexOf('free') + 4).trim() : text;
+        const quoted = message.quoted?.text?.trim();
+        if (quoted) prompt = `${prompt || 'Use this'}\n\n--- Text / code sent with the request ---\n${quoted}`;
+        if (prompt.length < 3) throw new UsageError('Write the task after the command.');
+        if (isWatching()) return message.reply(notice('CLAUDE', ['A task is still running.', `${CMD} status  or  ${CMD} off`]));
+        return start(sock, message, prompt, free ? 'fallback' : undefined);
+    }
+};

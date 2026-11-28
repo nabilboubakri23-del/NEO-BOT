@@ -1,0 +1,42 @@
+import config from '../../config/config.js';
+import { UserError } from '../../utils/errors.js';
+
+/**
+ * HTTP client for the claude-runner service (Claude Code on Render).
+ * Only knows the runner's API; watching jobs lives in jobWatcher.js.
+ */
+
+const { url, secret } = config.claudeRunner;
+
+export const isConfigured = () => Boolean(url && secret);
+
+async function call(path, { method = 'GET', body, timeoutMs = 90_000 } = {}) {
+    if (!isConfigured()) throw new UserError('Claude runner is not set up: add RUNNER_SECRET to the bot environment.');
+    let res;
+    try {
+        res = await fetch(`${url}${path}`, {
+            method,
+            headers: { 'content-type': 'application/json', 'x-runner-secret': secret },
+            body: body ? JSON.stringify(body) : undefined,
+            // A sleeping Render service can take about a minute to wake up.
+            signal: AbortSignal.timeout(timeoutMs)
+        });
+    } catch (e) {
+        throw new UserError(`Claude runner unreachable: ${e.name === 'TimeoutError' ? 'timed out' : e.message}`);
+    }
+    const text = await res.text();
+    let data;
+    try { data = JSON.parse(text); } catch { data = { text }; }
+    if (res.status === 401) throw new UserError('Claude runner refused the secret (check RUNNER_SECRET).');
+    if (res.status === 409) throw new UserError('Claude is busy with another task. Use .claude status or .claude cancel.');
+    if (!res.ok) throw new UserError(`Claude runner error ${res.status}: ${data.error || text.slice(0, 200)}`);
+    return data;
+}
+
+export const runner = {
+    wake: () => call('/ping'),
+    status: () => call('/status'),
+    run: (prompt, { provider } = {}) => call('/run', { method: 'POST', body: { prompt, ...(provider ? { provider } : {}) } }),
+    cancel: () => call('/cancel', { method: 'POST' }),
+    retryPrimary: () => call('/retry-primary', { method: 'POST' })
+};

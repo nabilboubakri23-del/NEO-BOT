@@ -292,6 +292,20 @@ Steps:
 
 Note: 750 free instance hours per month cover one service running all month.
 
+## Claude Code from WhatsApp (`.claude`)
+
+👑 Creator only. Sends tasks to the claude-runner service (Claude Code), which edits this repository and pushes, so the bot redeploys. Needs `RUNNER_SECRET` (same value as the runner's); `RUNNER_URL` defaults to `https://claude-runner.onrender.com`.
+
+| Command | What it does |
+| --- | --- |
+| `.claude <task>` | Run a task on the bot code; the result and commit are sent when it ends |
+| `.claude free <task>` | Same, on the free fallback models only |
+| `.claude status` | Progress, or the last result |
+| `.claude on` / `.claude off` | Wake the runner / stop the running task |
+| `.claude retry` | Use FreeModel again after a fallback cooldown |
+
+Long code: reply to the message that has it with `.claude <what to do with it>`.
+
 ## Remote developer console (`.dev`)
 
 👑 Owner rank and above by default (change it with `.perm set dev <rank>` or `.perm lock dev`). Disable with `DEVTOOLS_ENABLED=false`.

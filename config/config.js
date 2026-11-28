@@ -119,6 +119,14 @@ const config = Object.freeze({
         systemPrompt: process.env.AI_SYSTEM_PROMPT || ''
     }),
 
+    claudeRunner: Object.freeze({
+        // Remote Claude Code service that edits this repository (.claude). Off until RUNNER_SECRET is set.
+        url: (process.env.RUNNER_URL || 'https://claude-runner.onrender.com').replace(/\/+$/, ''),
+        secret: process.env.RUNNER_SECRET || '',
+        pollMs: toInt(process.env.RUNNER_POLL_MS, 15000),
+        maxWatchMs: toInt(process.env.RUNNER_MAX_WATCH_MIN, 40) * 60 * 1000
+    }),
+
     devtools: Object.freeze({
         // Owner-only remote code console (.dev). Set DEVTOOLS_ENABLED=false to disable it.
         enabled: toBool(process.env.DEVTOOLS_ENABLED, true)
