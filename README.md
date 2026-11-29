@@ -134,7 +134,7 @@ Alternatively set `AUTH_METHOD=qr` or `AUTH_METHOD=phone` + `PAIRING_NUMBER`.
 | `.xp offer <user> <xp> <coins>` | Sell XP to someone for coins (5% tax), `.xp accept` within 2 min |
 | `.xp shop` / `.xp get <item>` | 🛡️ shield 6 h (250) · ⚡ boost x1.5 for 1 h (300) · 🗝️ lockpick (150) |
 | `.xp top · tiers · season · rules · log` | Leaderboard, tiers, season, rules, your last moves |
-| `.xp give/take <user> <n>` | Creators, wallet only, audited · `.xp newseason`: bot account |
+| `.xp give <user> <n> [earned]` | Moderator+ give any amount: creators have infinite XP (and may give "earned" XP that counts for tiers / ranks); moderators start each season with 20000 XP, owners 100000. `.xp take`: creators · `.xp newseason`: bot account |
 
 Earning runs in the `xp` plugin (`.plugins disable xp` stops it). `.profile` and `.leaderboard` show the week; all-time levels stay as a stat (`.leaderboard alltime`).
 

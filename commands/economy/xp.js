@@ -6,7 +6,7 @@ import { rankOfTarget } from '../../systems/permissions/resolveRank.js';
 import { badge, levelOf } from '../../systems/permissions/ranks.js';
 import * as xp from '../../systems/xp/xpStore.js';
 import {
-    EARN, MARKET, OFFER, SEND, SHOP, STEAL, TIERS, tierFor, tierProgress, wholeAmount, XP_RANKS
+    EARN, MARKET, OFFER, SEND, SHOP, STAFF_WALLET, STEAL, TIERS, tierFor, tierProgress, wholeAmount, XP_RANKS
 } from '../../systems/xp/xpRules.js';
 import { formatRemaining } from '../../utils/duration.js';
 import { UsageError, UserError } from '../../utils/errors.js';
@@ -22,7 +22,9 @@ import { isTargetArg, resolveUserTarget, senderOf } from '../../utils/targets.js
  *   .xp sell <n> / .xp buy <n>  XP ⇄ coins
  *   .xp shop / .xp get <item>   shield, boost, lockpick
  *   .xp offer <user> <xp> <coins>  sell XP to someone for coins · .xp accept / decline
- *   .xp give|take <user> <n>    creators: wallet only (never tiers or ranks)
+ *   .xp give <user> <n> [earned]  moderator+: any amount. Creators have infinite XP and may add
+ *                               "earned" XP (counts for tiers / XP ranks); others pay from their wallet
+ *   .xp take <user> <n>         creators: wallet only
  *   .xp newseason               bot account: start the next season now
  *   .steal <user>               groups only
  */
@@ -30,6 +32,12 @@ import { isTargetArg, resolveUserTarget, senderOf } from '../../utils/targets.js
 const P = config.bot.prefix;
 const CMD = `${P}xp`;
 const STAFF = 'moderator';
+
+/** Moderators / owners get their big season wallet the first time they use XP each week. */
+const staffTopUp = (message, ctx) => {
+    const floor = STAFF_WALLET[ctx.access.rank.name];
+    if (floor) xp.ensureStaffWallet(senderOf(message), floor);
+};
 
 const send = (sock, message, title, lines, mentions = []) => sock.sendMessage(message.chat, { text: box(title, lines.filter((l) => l !== null)), mentions }, { quoted: message.raw });
 
@@ -52,8 +60,13 @@ const rankLine = (account) => {
 };
 
 const actions = {
-    async me(sock, message) {
+    async me(sock, message, args, ctx) {
         const who = senderOf(message);
+        if (ctx.access.isCreator) {
+            const info = xp.seasonInfo();
+            return send(sock, message, `XP · SEASON ${info.number}`, [`${badge('creator')}: ♾️ infinite XP`, `Give any amount: ${CMD} give <user> <n> [earned]`, '"earned" also counts for tiers and XP ranks.', `Resets in ${formatRemaining(info.remainingMs)}`]);
+        }
+        staffTopUp(message, ctx);
         const a = xp.getXpAccount(who) || { earned: 0, wallet: 0, items: {}, today: {}, last: null };
         const p = tierProgress(a.earned);
         const info = xp.seasonInfo();
@@ -135,7 +148,8 @@ const actions = {
         await send(sock, message, 'XP LOG', lines.length ? lines : ['No XP moves this week yet.']);
     },
 
-    async send(sock, message, args) {
+    async send(sock, message, args, ctx) {
+        if (ctx.access.level >= levelOf(STAFF)) return actions.give(sock, message, args, ctx);
         const { target, rest } = await takeTarget(sock, message, args);
         if (rankOfTarget(target).root) throw new UserError('The bot does not need XP.');
         const r = xp.sendXp(senderOf(message), target, amountOf(rest[0]), { name: message.pushName });
@@ -201,19 +215,36 @@ const actions = {
         await send(sock, message, 'XP OFFER', [had ? 'Offer declined.' : 'No offer to decline.']);
     },
 
-    async give(sock, message, args, ctx, sign = 1) {
-        if (!ctx.access.isCreator) throw new UserError(`Only a ${badge('creator')} can change XP.`);
+    async give(sock, message, args, ctx) {
+        if (ctx.access.level < levelOf(STAFF)) throw new UserError(`Giving XP is for ${badge(STAFF)} and above.`);
+        const { target, rest } = await takeTarget(sock, message, args);
+        if (rankOfTarget(target).root) throw new UserError('The bot does not need XP.');
+        const amount = amountOf(rest[0]);
+        const earned = String(rest[1] || '').toLowerCase() === 'earned';
+        if (earned && !ctx.access.isCreator) throw new UserError(`Only a ${badge('creator')} can give earned XP.`);
+        if (!ctx.access.isCreator) staffTopUp(message, ctx);
+        const r = xp.grantXp(ctx.access.isCreator ? null : senderOf(message), target, amount, { earned, note: `from ${message.pushName || ctx.access.rank.name}` });
+        audit({ action: 'xp:give', actor: message, target, detail: `${amount}${earned ? ' earned' : ''}` });
+        const tag = mentionTarget(target);
+        await send(sock, message, 'XP GIFT', [
+            `🎁 ${tag.text} received ${amount} XP${earned ? ' (earned)' : ''}`,
+            `Their wallet: ${r.wallet} XP · earned: ${r.earned} XP`,
+            r.rankUp ? `🎉 New XP rank: ${badge(r.rankUp)}` : null,
+            ctx.access.isCreator ? null : `Your wallet: ${xp.getXpAccount(senderOf(message)).wallet} XP`
+        ], [tag.jid]);
+    },
+
+    async take(sock, message, args, ctx) {
+        if (!ctx.access.isCreator) throw new UserError(`Only a ${badge('creator')} can take XP.`);
+        const sign = -1;
         const { target, rest } = await takeTarget(sock, message, args);
         const amount = amountOf(rest[0]) * sign;
         const wallet = xp.adjustWallet(target, amount, { note: `by ${message.pushName || 'creator'}` });
-        audit({ action: sign > 0 ? 'xp:give' : 'xp:take', actor: message, target, detail: String(amount) });
+        audit({ action: 'xp:take', actor: message, target, detail: String(amount) });
         const tag = mentionTarget(target);
         await send(sock, message, 'XP ADMIN', [`${tag.text} wallet: ${wallet} XP (${amount > 0 ? '+' : ''}${amount})`, 'Wallet only: tiers and XP ranks can only be earned.'], [tag.jid]);
     },
 
-    async take(sock, message, args, ctx) {
-        return actions.give(sock, message, args, ctx, -1);
-    },
 
     async newseason(sock, message, args, ctx) {
         if (!ctx.access.isRoot) throw new UserError('Only the bot account can end a season early.');

@@ -94,6 +94,9 @@ export const MAX_XP_RANK = 'vip';
 
 export const xpRankFor = (earned) => XP_RANKS.find((r) => earned >= r.earned)?.rank || null;
 
+/** Ranks above VIP start every season with a big wallet; creators have infinite XP. */
+export const STAFF_WALLET = Object.freeze({ moderator: 20_000, owner: 100_000 });
+
 /** Stealing (groups only). */
 export const STEAL = Object.freeze({
     minEarned: 300, // both sides, this season

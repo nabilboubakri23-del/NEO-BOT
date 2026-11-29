@@ -252,3 +252,18 @@ test('.rank wipe: confirm code, everyone below creator becomes user, XP ranks pa
     assert.equal(resolveRank({ ...person(BOT), fromMe: true }).name, 'creator');
     assert.ok(code);
 });
+
+test('staff XP: creators give any amount (even earned), moderators pay from a big season wallet', async () => {
+    const mod = '212666100001';
+    const r = '212666100002';
+    rankStore.setStoredRank(who(mod), 'moderator');
+    assert.match(await run(`.xp give ${r} 5000 earned`, CREATOR2), /received 5000 XP \(earned\)/);
+    assert.equal(xp.getXpAccount(who(r)).earned >= 5000, true);
+    assert.match(await run(`.xp give ${r} 100 earned`, mod), /Only a/);
+    assert.match(await run(`.xp give ${r} 15000`, mod), /received 15000 XP/);
+    assert.equal(xp.getXpAccount(who(mod)).wallet, 5000, '20000 season wallet minus the gift');
+    assert.match(await run(`.xp give ${r} 6000`, mod), /Not enough XP/);
+    assert.match(await run(`.xp give ${r} 10`, r), /moderator/i);
+    assert.match(await run('.xp', CREATOR2), /infinite/);
+    rankStore.removeStoredRank(who(mod));
+});

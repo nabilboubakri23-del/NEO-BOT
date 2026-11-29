@@ -426,6 +426,46 @@ export const adjustWallet = (who, amount, { now = Date.now(), note = 'admin' } =
     return a.wallet;
 };
 
+/** Staff XP: a moderator / owner wallet is filled up to `floor` once each season. */
+export const ensureStaffWallet = (who, floor, { now = Date.now() } = {}) => {
+    if (!doc || !personKey(who) || !(floor > 0)) return null;
+    const a = account(who, { now });
+    if (a.staffSeason === doc.season.number) return a.wallet;
+    a.staffSeason = doc.season.number;
+    if (a.wallet < floor) {
+        record(a, 'staff', floor - a.wallet, 'season staff XP', now);
+        a.wallet = floor;
+    }
+    touch();
+    return a.wallet;
+};
+
+/**
+ * Staff grant. `from` null = a creator (infinite XP, nothing deducted); otherwise the amount
+ * comes out of the giver's wallet. `earned` (creators only, checked by the caller) also
+ * counts for tiers and XP ranks.
+ */
+export const grantXp = (from, to, amount, { earned = false, now = Date.now(), note = 'staff gift' } = {}) => {
+    ensure();
+    if (!Number.isInteger(amount) || amount < 1 || amount > 1_000_000_000) fail('Amount must be a whole number from 1 to 1000000000.');
+    if (from) {
+        requireOther(from, to);
+        const g = account(from, { now });
+        if (g.wallet < amount) fail(`Not enough XP in your wallet (${g.wallet}).`);
+        g.wallet -= amount;
+        record(g, 'gift', -amount, `to ${personKey(to)}`, now);
+    }
+    const r = account(to, { now });
+    if (earned) {
+        const result = earn(r, amount, 'gift', note, now);
+        return { wallet: r.wallet, earned: r.earned, ...result };
+    }
+    r.wallet += amount;
+    record(r, 'gift', amount, note, now);
+    touch();
+    return { wallet: r.wallet, earned: r.earned, gained: 0, tierUp: null, rankUp: null };
+};
+
 /** Ends the current season now (bot account only). */
 export const forceNewSeason = (now = Date.now()) => {
     ensure();
