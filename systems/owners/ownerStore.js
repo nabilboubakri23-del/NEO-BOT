@@ -24,7 +24,10 @@ import docStore from '../database/docStore.js';
  *   at startup: Render wipes data/ on every deploy, so the file alone would forget new owners.
  */
 
-export const OWNERS_FILE = path.join(config.rootDir, 'data', 'owners.json');
+const OWNER_DATA_DIR = config.subBot.worker && process.env.BOT_DATA_DIR
+    ? path.resolve(process.env.BOT_DATA_DIR)
+    : path.join(config.rootDir, 'data');
+export const OWNERS_FILE = path.join(OWNER_DATA_DIR, 'owners.json');
 
 const digits = (value) => String(value || '').replace(/\D/g, '');
 const EMPTY = () => ({ owner: { number: '', lid: '' }, admins: [] });

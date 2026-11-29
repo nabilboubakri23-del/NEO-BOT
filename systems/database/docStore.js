@@ -17,7 +17,9 @@ const log = child('database');
  * so hot paths (every message) never wait on disk or network.
  */
 
-const DATA_DIR = path.join(config.rootDir, 'data');
+const DATA_DIR = config.subBot.worker && process.env.BOT_DATA_DIR
+    ? path.resolve(process.env.BOT_DATA_DIR)
+    : path.join(config.rootDir, 'data');
 const SAVE_DELAY_MS = 3000;
 
 class FileBackend {

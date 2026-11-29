@@ -68,6 +68,7 @@ Alternatively set `AUTH_METHOD=qr` or `AUTH_METHOD=phone` + `PAIRING_NUMBER`.
 | `.plugins [info/enable/disable/install/remove/reload]` | 👑 owner+ | Manage plugins. |
 | `.myid [user]` (aliases id, whoami) | 👤 everyone | Now also shows the number / LID / rank of a mentioned or replied user. |
 | `.system` (aliases ram, sysinfo, server) | 👤 everyone | Process and host RAM, CPU, load, uptime, available media tools. |
+| `.subbot start` · `.subbot status` · `.subbot stop` · `.subbot renew` | 👤 everyone (private chat only) | One isolated child bot per WhatsApp number; pairing code is sent only to that number. A child session ends after at most 4 hours; the owner's child data remains private and survives relinking. |
 | **Moderation (v1.4.0)** | | |
 | `.warn <user> [reason]` | group admins (bot admin) | Warning; at the group's limit (default 3) the member is removed. |
 | `.unwarn <user> [n\|all]` (delwarn, resetwarn) · `.warnings [user\|list]` | group admins · everyone | Remove warnings · see warnings and their reasons. |
@@ -445,6 +446,12 @@ posts, and TikTok downloads prefer the no-watermark version when available.
 - Reconnection is unlimited by default (backoff up to 60 s), so the bot comes back by itself when the internet returns.
 - The session cleaner checks the session hourly; above `SESSION_CLEAN_THRESHOLD` entries it removes stale disposable entries (old Signal sessions, group sender keys, device caches) unused for `SESSION_CLEAN_MIN_AGE_HOURS`. Owners can run `.session` / `.session clean`.
 - Keep-alive pings `/health` at most every 13 minutes (Render free sleeps after 15) and retries a failed ping after 1 minute. For extra safety add a free external monitor (e.g. cron-job.org or UptimeRobot) on `https://<your-service>.onrender.com/health` every 10 minutes: it can wake the service even after a restart.
+
+## Isolated sub-bots
+
+In a private chat with the main bot, send `.subbot start`; the phone-pairing code is delivered privately to the requesting WhatsApp number, and the linked account is checked against that number before the child bot is accepted. Use `.subbot status`, `.subbot stop`, or `.subbot renew` to manage only your own child bot. Each phone number can have one child bot at a time; the default system cap is 10 concurrent workers (`SUBBOT_MAX_ACTIVE`).
+
+Each child runs in its own Node process with a hashed per-owner directory for encrypted session files and bot data. When MongoDB is configured, it uses a separate database name for each child. XP, ranks, owners, settings, user records and other documents are not copied from the main bot or another child. The linked person is Owner only within that child; the child's account does not inherit the main bot's Creator/root rank. The child worker never applies or installs shared code changes; `.dev`, `.plugins`, `.claude` and nested `.subbot` management are disabled there. A session is forcibly logged out and deleted after four hours at most (`SUBBOT_MAX_HOURS` accepts 1–4); the child's private data is retained for relinking. The existing session cleaner can remove only stale disposable protocol caches and never credentials, pre-keys or app-state keys. Keep `SESSION_ENCRYPTION_KEY` and the main bot's persistent storage available to preserve these encrypted sessions and the sub-bot registry across restarts.
 
 ## Protection systems (v1.5.0)
 

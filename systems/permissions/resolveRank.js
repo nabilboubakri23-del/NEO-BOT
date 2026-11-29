@@ -3,6 +3,7 @@ import { isBanned } from '../users/userStore.js';
 import { earnedRank } from '../xp/xpStore.js';
 import { getStoredRank } from './rankStore.js';
 import { DEFAULT_RANK, getRank, levelOf } from './ranks.js';
+import config from '../../config/config.js';
 
 /**
  * Works out the rank of a person from the one place each rank lives:
@@ -21,6 +22,8 @@ import { DEFAULT_RANK, getRank, levelOf } from './ranks.js';
  */
 export const resolveRank = (person) => {
     const make = (name, source, extra = {}) => ({ ...getRank(name), source, expiresAt: null, root: false, ...extra });
+    // A child account is an owner only; it never inherits the main bot's Creator root.
+    if (config.subBot.worker && (isBotAccount(person) || isMainOwner(person))) return make('owner', 'subbot-owner');
     if (isBotAccount(person)) return make('creator', 'bot', { root: true });
     if (isMainOwner(person)) return make('creator', 'owners');
     if (isCoOwner(person)) return make('owner', 'owners');

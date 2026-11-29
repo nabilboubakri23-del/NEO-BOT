@@ -402,3 +402,14 @@ export function formatBattlePrompt(battle) {
 }
 
 export { activeBattles, pendingInputs };
+
+// Backward-compatible facade used by the current Pokemon commands and message handler.
+export const battleManager = Object.freeze({
+  createBattle,
+  getBattle,
+  deleteBattle,
+  handleBattleInput,
+  processBattleTurn,
+  formatBattleStatus,
+  formatBattlePrompt
+});

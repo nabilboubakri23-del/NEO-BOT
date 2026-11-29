@@ -263,6 +263,9 @@ class CommandHandler {
 
     async #run(sock, message, command, ctx, executor) {
         const { access } = ctx;
+        if (config.subBot.worker && new Set(['dev', 'plugins', 'claude', 'subbot']).has(command.name)) {
+            return message.reply(box(config.bot.name, ['هذا الأمر معطّل في البوت الفرعي لحماية استقلال الشيفرة والموارد.'])).catch(() => {});
+        }
         const policy = checkPolicy(message, access, command);
         if (!policy.ok) {
             log.debug({ command: command.name, reason: policy.reason }, 'Blocked by policy.');

@@ -23,8 +23,67 @@ import { loadPermissions } from './systems/permissions/index.js';
 import { installModerationGuard, loadModeration } from './systems/moderation/index.js';
 import { loadEconomy } from './systems/economy/economyStore.js';
 import { loadXp } from './systems/xp/xpStore.js';
+import subBotManager from './systems/subbots/subBotManager.js';
 
 const log = logger.child({ module: 'main' });
+const isSubBotWorker = config.subBot.worker;
+let workerDeadlineTimer = null;
+let workerShutdown = null;
+
+const sendWorkerMessage = (message) => {
+    if (isSubBotWorker && process.connected) {
+        try { process.send(message); } catch { /* parent may be shutting down */ }
+    }
+};
+
+const closeSubBotWorker = (reason, { logout = false, exitCode = 0 } = {}) => {
+    if (!isSubBotWorker) return Promise.resolve();
+    if (workerShutdown) return workerShutdown;
+    clearTimeout(workerDeadlineTimer);
+    workerShutdown = (async () => {
+        stopKeepAlive();
+        stopSessionCleaner();
+        if (logout) {
+            let timeout;
+            await Promise.race([
+                connectionManager.logout().catch(() => {}),
+                new Promise((resolve) => { timeout = setTimeout(resolve, 5000); })
+            ]);
+            clearTimeout(timeout);
+            await sessionManager.deleteSession().catch(() => {});
+        } else {
+            await connectionManager.stop().catch(() => {});
+        }
+        await sessionManager.close().catch(() => {});
+        await docStore.close().catch(() => {});
+        log.info({ reason }, 'Sub-bot worker stopped.');
+        process.exit(exitCode);
+    })();
+    return workerShutdown;
+};
+
+if (isSubBotWorker) {
+    authentication.on('status', (status) => {
+        if (status.state === 'pairing_code' && status.pairingCode) {
+            sendWorkerMessage({ type: 'pairing-code', code: status.pairingCode });
+        } else if (status.state === 'error') {
+            sendWorkerMessage({ type: 'auth-error' });
+        }
+    });
+    process.on('message', (message) => {
+        if (message?.type === 'shutdown') closeSubBotWorker(message.reason || 'requested', { logout: true }).catch(() => {});
+        if (message?.type === 'suspend') closeSubBotWorker('host-shutdown').catch(() => {});
+    });
+    process.on('disconnect', () => closeSubBotWorker('parent-disconnected').catch(() => {}));
+    const authDeadline = Number(process.env.SUBBOT_AUTH_DEADLINE || 0);
+    if (authDeadline > Date.now()) {
+        workerDeadlineTimer = setTimeout(() => {
+            sendWorkerMessage({ type: 'auth-error' });
+            closeSubBotWorker('pairing-timeout', { logout: true }).catch(() => {});
+        }, authDeadline - Date.now());
+        workerDeadlineTimer.unref?.();
+    }
+}
 
 /** Chooses an auth method (when needed) and starts the connection. */
 const authenticateAndConnect = async ({ allowEnv = true } = {}) => {
@@ -42,6 +101,7 @@ const fatal = async (message, error) => {
     log.fatal(`${message}${error ? `: ${describeError(error)}` : ''}`);
     stopKeepAlive();
     stopSessionCleaner();
+    if (!isSubBotWorker) await subBotManager.shutdown().catch(() => {});
     await connectionManager.stop();
     await stopSetupServer();
     await sessionManager.close();
@@ -59,17 +119,27 @@ const main = async () => {
     }
 
     assertEncryptionReady();
+    if (isSubBotWorker) {
+        const hardExpiry = Number(process.env.SUBBOT_EXPIRES_AT || 0);
+        if (hardExpiry && hardExpiry <= Date.now()) {
+            sendWorkerMessage({ type: 'expired' });
+            await sessionManager.deleteSession();
+            await sessionManager.close();
+            return;
+        }
+    }
     loadOwners();
     await docStore.init();
+    if (!isSubBotWorker) await subBotManager.init();
     await initOwners(); // owners live in the database: survive redeploys
-    await applySavedChanges().catch((error) => log.error(`Saved code changes not applied: ${describeError(error)}`)); // before commands load
+    if (!isSubBotWorker) await applySavedChanges().catch((error) => log.error(`Saved code changes not applied: ${describeError(error)}`)); // child bots never apply shared code changes
     await Promise.all([loadSettings(), loadUsers(), loadStats(), loadPermissions(), loadModeration(), loadEconomy(), loadXp()]);
     installModerationGuard(); // before plugins, so removed messages never reach plugin hooks
     pluginManager.attach(commandHandler);
     await pluginManager.load(); // also (re)loads commands, merging plugin commands in
     setUnlinkHandler(() => connectionManager.unlink());
-    startSetupServer();
-    startKeepAlive();
+    if (!isSubBotWorker) startSetupServer();
+    if (!isSubBotWorker) startKeepAlive();
     startSessionCleaner();
     verifyExtractorOnce().catch(() => log.error('Download verification is unknown; affected platforms remain disabled.'));
 
@@ -80,6 +150,28 @@ const main = async () => {
     let authAttempts = 0;
     connectionManager.on('open', () => {
         authAttempts = 0;
+        if (isSubBotWorker) {
+            const phone = String(connectionManager.sock?.user?.id || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+            const expected = String(process.env.SUBBOT_OWNER_NUMBER || '').replace(/\D/g, '');
+            if (!phone || !expected || phone !== expected) {
+                sendWorkerMessage({ type: 'identity-mismatch' });
+                closeSubBotWorker('linked-number-mismatch', { logout: true, exitCode: 1 }).catch(() => {});
+                return;
+            }
+            const storedExpiry = Number(process.env.SUBBOT_EXPIRES_AT || 0);
+            const expiresAt = storedExpiry || Date.now() + config.subBot.runtimeMs;
+            process.env.SUBBOT_EXPIRES_AT = String(expiresAt);
+            sendWorkerMessage({ type: 'connected', phone, expiresAt });
+            clearTimeout(workerDeadlineTimer);
+            workerDeadlineTimer = setTimeout(() => {
+                sendWorkerMessage({ type: 'expired' });
+                closeSubBotWorker('four-hour-limit', { logout: true }).catch(() => {});
+            }, Math.max(1, expiresAt - Date.now()));
+            workerDeadlineTimer.unref?.();
+        } else {
+            subBotManager.setMainSocket(connectionManager.sock);
+            subBotManager.resume(connectionManager.sock).catch((error) => log.error(`Sub-bots could not be resumed: ${describeError(error)}`));
+        }
         const claim = createClaimCode();
         if (claim) {
             // Printed only to the terminal, never to WhatsApp: proves the claimer controls the server.
@@ -102,7 +194,10 @@ const main = async () => {
 
 const shutdown = async (signal) => {
     log.info({ signal }, 'Shutting down gracefully.');
+    if (isSubBotWorker) return closeSubBotWorker(signal, { logout: false });
     stopKeepAlive();
+    stopSessionCleaner();
+    await subBotManager.shutdown();
     await connectionManager.stop();
     await stopSetupServer();
     await sessionManager.close();

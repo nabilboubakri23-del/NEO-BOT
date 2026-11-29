@@ -4,6 +4,7 @@ node_modules/
 !.env.example
 storage/sessions/*
 !storage/sessions/.gitkeep
+storage/subbots/
 storage/cache/
 storage/media/
 storage/logs/

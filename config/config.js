@@ -72,6 +72,13 @@ const config = Object.freeze({
         enabled: process.env.SESSION_CLEAN_ENABLED !== 'false'
     }),
 
+    subBot: Object.freeze({
+        worker: process.env.SUBBOT_WORKER === '1',
+        // The runtime is always capped at four hours, even if an operator enters a larger value.
+        runtimeMs: Math.min(4, Math.max(1, toInt(process.env.SUBBOT_MAX_HOURS, 4))) * 60 * 60 * 1000,
+        maxActive: Math.min(25, Math.max(1, toInt(process.env.SUBBOT_MAX_ACTIVE, 10)))
+    }),
+
     reconnect: Object.freeze({
         baseDelayMs: toInt(process.env.RECONNECT_BASE_DELAY_MS, 2000),
         maxDelayMs: toInt(process.env.RECONNECT_MAX_DELAY_MS, 60000),
@@ -139,4 +146,5 @@ const config = Object.freeze({
     })
 });
 
+export const OWNER_NAME = process.env.OWNER_NAME || config.bot.name;
 export default config;

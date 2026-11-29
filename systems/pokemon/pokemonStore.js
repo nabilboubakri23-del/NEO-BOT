@@ -431,7 +431,10 @@ function getObtainedCardsSync() {
   try {
     const fs = require('fs');
     const path = require('path');
-    const file = path.join(process.cwd(), 'data', 'pokemon_obtained_cards.json');
+    const dataDir = process.env.SUBBOT_WORKER === '1' && process.env.BOT_DATA_DIR
+      ? process.env.BOT_DATA_DIR
+      : path.join(process.cwd(), 'data');
+    const file = path.join(dataDir, 'pokemon_obtained_cards.json');
     if (fs.existsSync(file)) {
       return JSON.parse(fs.readFileSync(file, 'utf8'));
     }
@@ -960,3 +963,20 @@ export function applyPrestigeToAttacks(attacks, prestigeLevel) {
 
 // Export in-memory state for battle manager
 export { activeSpawns, activeSummons, activeBattles, pokeLocks, catchCooldowns, messageCounters };
+
+// Backward-compatible facade used by the current Pokemon commands and message handler.
+export const pokemonStore = Object.freeze({
+  countMessage,
+  attemptCatch,
+  forceSpawnPokemon,
+  getActiveSpawn,
+  markSpawnSent,
+  tickCatchCooldowns,
+  getStaticData,
+  getUserPokedex,
+  getUserStats,
+  getPokemonDetails,
+  sellPokemon,
+  buyPokemon,
+  get pokemonMetaMap() { return metaMapCache; }
+});
