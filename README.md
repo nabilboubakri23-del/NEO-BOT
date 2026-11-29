@@ -304,6 +304,7 @@ Note: 750 free instance hours per month cover one service running all month.
 | `.claude on` / `.claude off` | Wake the runner / stop the running task |
 | `.claude retry` | Use FreeModel again after a fallback cooldown |
 | `.claude make [text\|file\|html\|zip\|live] <task>` | Build anything outside the bot (a command file, a website…) and get it back as text, a file, a one-tap HTML page, a zip, or a live GitHub Pages link (repo `neo-sites`) |
+| Reply to a file or a live link with `.claude make <change>` | Edit that file (Word, PDF, Excel, html, zip, image…, 15 MB max) and get it back in the same format, or update the live site at the same link |
 
 Long code: reply to the message that has it with `.claude <what to do with it>`.
 

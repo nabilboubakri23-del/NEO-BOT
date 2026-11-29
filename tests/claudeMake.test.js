@@ -55,3 +55,24 @@ test('.claude make live replies with the published link', async () => {
     const sock = await run('make live a portfolio');
     assert.ok(sock.sent.some((s) => (s.content?.text || '').includes('https://x.github.io/neo-sites/site/')));
 });
+
+test('siteFromText finds a neo-sites slug', async () => {
+    const { siteFromText } = await import('../systems/claude/makeInput.js');
+    assert.equal(siteFromText('🌐 https://nabilboubakri23-del.github.io/neo-sites/tip-calculator/ done'), 'tip-calculator');
+    assert.equal(siteFromText('no link here'), null);
+});
+
+test('.claude make replying to a live link sends the site to edit', async () => {
+    calls.length = 0;
+    last = { mode: 'make', exit_code: 0, delivery: 'live', link: 'https://x.github.io/neo-sites/tip-calculator/', result: 'Updated.' };
+    const sock = fakeSock();
+    const quoted = { key: { id: 'q1', remoteJid: `${OWNER}@s.whatsapp.net` }, message: { conversation: 'x' }, type: 'conversation',
+        text: 'CLAUDE MAKE\n🌐 https://nabilboubakri23-del.github.io/neo-sites/tip-calculator/' };
+    const message = msg(sock, '.claude make add a dark mode', { number: OWNER, quoted });
+    const ctx = ctxOf('make add a dark mode');
+    await claude.execute(sock, message, ctx.args, ctx);
+    await new Promise((r) => setTimeout(r, 60));
+    const r = calls.find((c) => c.url.endsWith('/run'));
+    assert.equal(r.body.site, 'tip-calculator');
+    assert.equal(r.body.inputs, undefined);
+});

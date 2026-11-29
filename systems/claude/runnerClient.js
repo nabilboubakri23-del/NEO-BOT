@@ -50,8 +50,14 @@ async function artifact() {
 export const runner = {
     wake: () => call('/ping'),
     status: () => call('/status'),
-    run: (prompt, { provider, mode, delivery } = {}) =>
-        call('/run', { method: 'POST', body: { prompt, ...(provider ? { provider } : {}), ...(mode ? { mode, delivery } : {}) } }),
+    run: (prompt, { provider, mode, delivery, inputs, site } = {}) =>
+        call('/run', { method: 'POST', timeoutMs: 180_000, body: {
+            prompt,
+            ...(provider ? { provider } : {}),
+            ...(mode ? { mode, delivery } : {}),
+            ...(inputs?.length ? { inputs } : {}),
+            ...(site ? { site } : {})
+        } }),
     artifact,
     cancel: () => call('/cancel', { method: 'POST' }),
     retryPrimary: () => call('/retry-primary', { method: 'POST' })

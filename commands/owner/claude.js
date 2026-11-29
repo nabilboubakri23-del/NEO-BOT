@@ -4,6 +4,7 @@ import { UsageError } from '../../utils/errors.js';
 import { runner, isConfigured } from '../../systems/claude/runnerClient.js';
 import { watchJob, isWatching, stopWatching } from '../../systems/claude/jobWatcher.js';
 import { parseMake, deliverMake, deliveryLabel } from '../../systems/claude/makeDelivery.js';
+import { collectMakeInput } from '../../systems/claude/makeInput.js';
 
 /**
  * Talk to Claude Code (claude-runner) from WhatsApp. Creator only.
@@ -17,6 +18,8 @@ import { parseMake, deliverMake, deliveryLabel } from '../../systems/claude/make
  *                         build anything outside the bot (a command file, a website…)
  *                         and get it back as text, a file, a one-tap HTML page, a zip or a live link
  * Long text or code: reply to that message with .claude <what to do with it>.
+ * Edit a file or a live site: reply to the file (Word, PDF, html, zip, image…) or to the
+ * message with the neo-sites link with .claude make <what to change>.
  */
 
 const P = config.bot.prefix;
@@ -33,6 +36,9 @@ const help = () => notice('CLAUDE', [
     `${CMD} make <task>  build anything, outside the bot`,
     '  add a type first: text file html zip live',
     `  e.g. ${CMD} make live a portfolio site`,
+    '',
+    'Edit a file or a live site: reply to it with',
+    `${CMD} make <what to change>`,
     '',
     'Long code: reply to it with',
     `${CMD} <what to do with it>`
@@ -79,10 +85,15 @@ const reportMake = (sock, message) => async (result, _status, reason) => {
         sock.sendMessage(message.chat, { text: failure('CLAUDE MAKE', [`Could not send the result: ${e.message}`]) }, { quoted: message.raw }).catch(() => {}));
 };
 
-async function startMake(sock, message, task, delivery, provider) {
-    const res = await runner.run(task, { provider, mode: 'make', delivery });
+async function startMake(sock, message, task, delivery, provider, input = {}) {
+    const res = await runner.run(task, { provider, mode: 'make', delivery, inputs: input.inputs, site: input.site });
+    const editing = [
+        ...(res.inputs?.length ? [`✏️ Editing: ${res.inputs.join(', ')}`] : []),
+        ...(res.site ? [`✏️ Updating site: ${res.site} (same link)`] : [])
+    ];
     await message.reply(box('CLAUDE MAKE', [
         `🛠️ Building (${deliveryLabel(res.delivery || delivery)}, ${provider === 'fallback' ? 'free models' : res.model || 'default model'}).`,
+        ...editing,
         'The bot code is not touched.',
         'I will send the result here.',
         `Progress: ${CMD} status`
@@ -145,9 +156,10 @@ export default {
             let task = parsed;
             const quotedText = message.quoted?.text?.trim();
             if (quotedText) task = `${task || 'Use this'}\n\n--- Text / code sent with the request ---\n${quotedText}`;
-            if (task.length < 3) throw new UsageError('Write what to build after make.');
+            if (task.length < 3) throw new UsageError('Write what to build (or what to change) after make.');
             if (isWatching()) return message.reply(notice('CLAUDE', ['A task is still running.', `${CMD} status  or  ${CMD} off`]));
-            return startMake(sock, message, task, delivery, free ? 'fallback' : undefined);
+            const input = await collectMakeInput(sock, message, `${rest}\n${quotedText || ''}`);
+            return startMake(sock, message, task, delivery, free ? 'fallback' : undefined, input);
         }
 
         const free = first === 'free';
