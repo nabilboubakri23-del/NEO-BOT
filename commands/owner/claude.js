@@ -3,6 +3,7 @@ import { box, success, failure, notice, formatDuration } from '../../utils/forma
 import { UsageError } from '../../utils/errors.js';
 import { runner, isConfigured } from '../../systems/claude/runnerClient.js';
 import { watchJob, isWatching, stopWatching } from '../../systems/claude/jobWatcher.js';
+import { parseMake, deliverMake, deliveryLabel } from '../../systems/claude/makeDelivery.js';
 
 /**
  * Talk to Claude Code (claude-runner) from WhatsApp. Creator only.
@@ -12,6 +13,9 @@ import { watchJob, isWatching, stopWatching } from '../../systems/claude/jobWatc
  *   .claude on            wake the runner (it sleeps when idle)
  *   .claude off           stop the running task
  *   .claude retry         try FreeModel again after a fallback cooldown
+ *   .claude make [auto|text|file|html|zip|live] <task>
+ *                         build anything outside the bot (a command file, a website…)
+ *                         and get it back as text, a file, a one-tap HTML page, a zip or a live link
  * Long text or code: reply to that message with .claude <what to do with it>.
  */
 
@@ -26,6 +30,10 @@ const help = () => notice('CLAUDE', [
     `${CMD} off  stop the running task`,
     `${CMD} retry  use FreeModel again`,
     '',
+    `${CMD} make <task>  build anything, outside the bot`,
+    '  add a type first: text file html zip live',
+    `  e.g. ${CMD} make live a portfolio site`,
+    '',
     'Long code: reply to it with',
     `${CMD} <what to do with it>`
 ]);
@@ -35,7 +43,9 @@ const resultLines = (r) => {
     return [
         `Exit: ${r.exit_code === 0 ? '0 ✅' : `${r.exit_code} ❌`}`,
         ...(r.duration_s ? [`Time: ${formatDuration(r.duration_s * 1000)}`] : []),
-        `Commit: ${r.commit || 'no changes pushed'}`,
+        ...(r.mode === 'make'
+            ? [`Made: ${deliveryLabel(r.delivery)}${r.artifact ? ` (${r.artifact.name})` : ''}`, ...(r.link ? [`Link: ${r.link}`] : [])]
+            : [`Commit: ${r.commit || 'no changes pushed'}`]),
         ...(r.result ? ['', r.result.slice(0, 2500)] : [])
     ];
 };
@@ -58,6 +68,26 @@ async function start(sock, message, prompt, provider) {
         `Progress: ${CMD} status`
     ]));
     watchJob(report(sock, message));
+}
+
+const reportMake = (sock, message) => async (result, _status, reason) => {
+    if (reason || !result) {
+        const text = failure('CLAUDE MAKE', [`Stopped watching: ${reason || 'no result'}.`, `Check later with ${CMD} status.`]);
+        return sock.sendMessage(message.chat, { text }, { quoted: message.raw }).catch(() => {});
+    }
+    await deliverMake(sock, message, result).catch((e) =>
+        sock.sendMessage(message.chat, { text: failure('CLAUDE MAKE', [`Could not send the result: ${e.message}`]) }, { quoted: message.raw }).catch(() => {}));
+};
+
+async function startMake(sock, message, task, delivery, provider) {
+    const res = await runner.run(task, { provider, mode: 'make', delivery });
+    await message.reply(box('CLAUDE MAKE', [
+        `🛠️ Building (${deliveryLabel(res.delivery || delivery)}, ${provider === 'fallback' ? 'free models' : res.model || 'default model'}).`,
+        'The bot code is not touched.',
+        'I will send the result here.',
+        `Progress: ${CMD} status`
+    ]));
+    watchJob(reportMake(sock, message));
 }
 
 const actions = {
@@ -84,14 +114,15 @@ const actions = {
     }
 };
 const ALIASES = { wake: 'on', start: 'on', cancel: 'off', stop: 'off', st: 'status' };
+const MAKE_WORDS = new Set(['make', 'build', 'create', 'اصنع', 'سوي']);
 
 export default {
     name: 'claude',
     aliases: ['cc', 'كلود'],
     category: 'owner',
     description: 'Give Claude Code tasks on the bot code from WhatsApp.',
-    usage: '<task> | status | on | off | free <task> | retry',
-    examples: ['status', 'add a .ping2 command that replies pong'],
+    usage: '<task> | make [type] <task> | status | on | off | free <task> | retry',
+    examples: ['status', 'add a .ping2 command that replies pong', 'make html a calculator page', 'make live a portfolio website'],
     permission: 'creator',
     cooldown: 5,
     async execute(sock, message, args, ctx) {
@@ -105,6 +136,19 @@ export default {
         if (!text && !message.quoted?.text) return message.reply(help());
         if (actions[action] && args.length === 1) return actions[action](sock, message);
         if (first === 'help') return message.reply(help());
+
+        if (MAKE_WORDS.has(first)) {
+            let rest = text.replace(/^\S+\s*/, '');
+            const free = /^free\b/i.test(rest);
+            if (free) rest = rest.replace(/^free\s*/i, '');
+            const { delivery, task: parsed } = parseMake(rest);
+            let task = parsed;
+            const quotedText = message.quoted?.text?.trim();
+            if (quotedText) task = `${task || 'Use this'}\n\n--- Text / code sent with the request ---\n${quotedText}`;
+            if (task.length < 3) throw new UsageError('Write what to build after make.');
+            if (isWatching()) return message.reply(notice('CLAUDE', ['A task is still running.', `${CMD} status  or  ${CMD} off`]));
+            return startMake(sock, message, task, delivery, free ? 'fallback' : undefined);
+        }
 
         const free = first === 'free';
         let prompt = free ? text.slice(text.toLowerCase().indexOf('free') + 4).trim() : text;

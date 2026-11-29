@@ -303,6 +303,7 @@ Note: 750 free instance hours per month cover one service running all month.
 | `.claude status` | Progress, or the last result |
 | `.claude on` / `.claude off` | Wake the runner / stop the running task |
 | `.claude retry` | Use FreeModel again after a fallback cooldown |
+| `.claude make [text\|file\|html\|zip\|live] <task>` | Build anything outside the bot (a command file, a website…) and get it back as text, a file, a one-tap HTML page, a zip, or a live GitHub Pages link (repo `neo-sites`) |
 
 Long code: reply to the message that has it with `.claude <what to do with it>`.
 

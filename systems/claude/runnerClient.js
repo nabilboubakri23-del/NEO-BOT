@@ -38,10 +38,21 @@ async function call(path, { method = 'GET', body, timeoutMs = 90_000 } = {}) {
     return data;
 }
 
+/** Downloads the file made by the last make job: { buffer, name, mime }. */
+async function artifact() {
+    if (!isConfigured()) throw new UserError('Claude runner is not set up.');
+    const res = await fetch(`${url}/artifact`, { headers: { 'x-runner-secret': secret }, signal: AbortSignal.timeout(180_000) });
+    if (!res.ok) throw new UserError(`Could not download the result file (${res.status}).`);
+    const name = decodeURIComponent(res.headers.get('x-filename') || 'result');
+    return { buffer: Buffer.from(await res.arrayBuffer()), name, mime: res.headers.get('content-type') || 'application/octet-stream' };
+}
+
 export const runner = {
     wake: () => call('/ping'),
     status: () => call('/status'),
-    run: (prompt, { provider } = {}) => call('/run', { method: 'POST', body: { prompt, ...(provider ? { provider } : {}) } }),
+    run: (prompt, { provider, mode, delivery } = {}) =>
+        call('/run', { method: 'POST', body: { prompt, ...(provider ? { provider } : {}), ...(mode ? { mode, delivery } : {}) } }),
+    artifact,
     cancel: () => call('/cancel', { method: 'POST' }),
     retryPrimary: () => call('/retry-primary', { method: 'POST' })
 };
