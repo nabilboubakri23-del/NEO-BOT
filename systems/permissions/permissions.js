@@ -106,7 +106,15 @@ export const createAccess = (sock, message) => {
         group,
         async isAdmin() {
             if (!message.isGroup) return false;
-            return isParticipantAdmin(findParticipant(await group(), message.senderNumber, message.senderLid));
+            // Every id the message carries: WhatsApp may list the admin under a LID or a phone JID.
+            const ids = [
+                message.senderNumber,
+                message.senderLid,
+                message.sender,
+                message.raw?.key?.participant,
+                message.raw?.key?.participantAlt
+            ].filter(Boolean).map((j) => String(j).split('@')[0].split(':')[0]);
+            return isParticipantAdmin(findParticipant(await group(), ...ids));
         },
         async isBotAdmin() {
             if (!message.isGroup) return false;
