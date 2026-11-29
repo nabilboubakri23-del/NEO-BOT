@@ -18,6 +18,8 @@ import { isDuplicate, isOwnMessage, rememberOwnMessage } from '../systems/securi
 import { getSetting } from '../systems/settings/settingsStore.js';
 import { trackMessage } from '../systems/users/userStore.js';
 import { countMessage } from '../systems/stats/statsStore.js';
+import { pokemonStore } from '../systems/pokemon/pokemonStore.js';
+import { battleManager } from '../systems/pokemon/battleManager.js';
 import events from './events.js';
 import { isSelf } from '../utils/targets.js';
 import governor from '../systems/antiban/index.js';
@@ -229,6 +231,15 @@ export const handleUpsert = async (sock, { messages, type }) => {
             // A hook returning false stops the message from being routed further.
             if (!message.fromMe && !(await events.barrier('message', { sock, message }))) continue;
 
+            // Count message for Pokemon spawns (group messages only, non-commands)
+            if (!message.fromMe && message.isGroup && !message.text.startsWith(config.bot.prefix)) {
+              try {
+                await pokemonStore.countMessage(message.chat);
+              } catch (e) {
+                // Ignore spawn errors
+              }
+            }
+
             const isCommand = message.text.startsWith(config.bot.prefix);
             if (message.fromMe && !message.selectionId && !isCommand) {
                 // The linked account's own chat messages (e.g. auto-react in owner mode); never routed.
@@ -241,7 +252,29 @@ export const handleUpsert = async (sock, { messages, type }) => {
             } else if (isCommand) {
                 await commandHandler.handleCommand(sock, message);
             } else if (!message.fromMe) {
-                trackMessage(message); // activity stats; commands are tracked by the engine
+                // Check for battle input (-attack, -defence)
+                if (message.isGroup && message.text) {
+                  const battleResult = battleManager.handleBattleInput(message.chat, message.sender, message.text);
+                  if (battleResult.handled) {
+                    // Battle input consumed, process the turn
+                    battleResult.resultPromise.then(async (result) => {
+                      if (result.statusText) {
+                        await sock.sendMessage(message.chat, { text: result.statusText });
+                      }
+                      // If battle is still ongoing, send the prompt for the next player
+                      if (!result.ended && result._nextPromptPromise) {
+                        const nextPrompt = await result._nextPromptPromise;
+                        if (nextPrompt.promptText) {
+                          await sock.sendMessage(message.chat, { text: nextPrompt.promptText });
+                        }
+                      }
+                    }).catch(err => console.error('[Battle] Error processing turn:', err));
+                  } else {
+                    trackMessage(message); // activity stats; commands are tracked by the engine
+                  }
+                } else {
+                  trackMessage(message); // activity stats; commands are tracked by the engine
+                }
             }
         } catch (error) {
             log.error(`Message processing failed: ${describeError(error)}`);
