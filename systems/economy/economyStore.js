@@ -2,9 +2,12 @@ import docStore from '../database/docStore.js';
 import { UserError } from '../../utils/errors.js';
 import { findPerson, personKey, samePerson } from '../../utils/targets.js';
 import { CLAIMS, levelForXp, MESSAGE_XP, rollMessageXp } from './levels.js';
+import { addWalletBonus, awardGame } from '../xp/xpStore.js';
 
 /**
- * XP, levels and coins per person (the same account in every chat).
+ * All-time XP, levels and coins per person (the same account in every chat).
+ * Weekly season XP (tiers, XP ranks) lives in systems/xp/xpStore.js: game XP given
+ * here is also offered to the season, which applies its own daily cap.
  * { "<personKey>": { number, lid, name, xp, coins, wins, lastXpAt, claims: { daily, weekly, monthly } } }
  */
 
@@ -42,7 +45,8 @@ export const ensureAccount = (who, name = '') => {
 };
 
 /** Adds XP. Returns { xp, level, levelUp } (levelUp = the new level, or 0). */
-export const addXp = (who, amount, { name = '' } = {}) => {
+export const addXp = (who, amount, { name = '', season = true } = {}) => {
+    if (season && amount > 0) awardGame(who, amount, { name });
     const account = ensureAccount(who, name);
     const before = levelForXp(account.xp);
     account.xp = Math.max(0, account.xp + Math.round(amount));
@@ -73,7 +77,7 @@ export const gainMessageXp = (who, { name = '', now = Date.now(), random } = {})
     const account = ensureAccount(who, name);
     if (account.lastXpAt && now - account.lastXpAt < MESSAGE_XP.cooldownMs) return null;
     account.lastXpAt = now;
-    return addXp(who, rollMessageXp(random));
+    return addXp(who, rollMessageXp(random), { season: false }); // season chat XP: plugins/xp.js
 };
 
 /**
@@ -89,7 +93,8 @@ export const claimReward = (who, type, { name = '', now = Date.now() } = {}) => 
     if (last && now - last < reward.every) return { ok: false, remainingMs: last + reward.every - now };
     account.claims[type] = now;
     account.coins += reward.coins;
-    const { levelUp } = addXp(who, reward.xp);
+    const { levelUp } = addXp(who, reward.xp, { season: false });
+    addWalletBonus(who, reward.xp, { now, note: `${type} reward` }); // spendable, not "earned
     docStore.touch(NAME);
     return { ok: true, reward, coins: account.coins, levelUp };
 };

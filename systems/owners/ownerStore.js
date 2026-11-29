@@ -13,9 +13,12 @@ import docStore from '../database/docStore.js';
  *   "admins": [ { "number": "...", "lid": "...", "name": "...", "addedAt": "..." } ]
  * }
  *
- * - The main owner and every admin have full owner permissions.
- * - Only the main owner can add or remove admins.
- * - OWNER_NUMBERS from .env still works as extra main owners.
+ * Creators (🔱, at most two):
+ *   1. the bot account itself (the linked WhatsApp number): permanent, nobody can change it
+ *   2. "owner" below: the second creator. Only the bot account can set or remove it.
+ *      MAIN_OWNER (or the first OWNER_NUMBERS entry) seeds it when none is stored;
+ *      any further OWNER_NUMBERS are ignored (there are never more than two creators).
+ * - "admins" are the 👑 Owners (co-owners), managed by the creators.
  * - Numbers are digits only (international, no "+"). A LID is used when WhatsApp hides the number.
  * - The list is also kept in the database (document "owners", MongoDB on Render), which wins
  *   at startup: Render wipes data/ on every deploy, so the file alone would forget new owners.
@@ -95,11 +98,58 @@ export const loadOwners = () => {
 const ids = (who) => [digits(who.senderNumber), digits(who.senderLid)].filter(Boolean);
 const matches = (entry, list) => Boolean((entry.number && list.includes(entry.number)) || (entry.lid && list.includes(entry.lid)));
 
-export const hasMainOwner = () => Boolean(state.owner.number || state.owner.lid || config.owner.numbers.length);
+// ── The bot account: creator #1, permanent ─────────────────────────────
+let bot = { number: '', lid: '' };
+const userPart = (jid) => digits(String(jid || '').split('@')[0].split(':')[0]);
+
+/** Remembers the linked account (sock.user) so it is recognised as a target too. */
+export const noteBotAccount = (user) => {
+    if (!user) return;
+    const number = userPart(user.id);
+    const lid = userPart(user.lid);
+    if (number !== bot.number || (lid && lid !== bot.lid)) bot = { number, lid: lid || bot.lid };
+};
+
+export const getBotAccount = () => ({ ...bot });
+
+/** True for the bot account itself: its own messages (fromMe) or its number / LID. */
+export const isBotAccount = (who) => {
+    if (who?.fromMe) return true;
+    const list = ids(who || {});
+    return Boolean(list.length && matches(bot, list));
+};
+
+// ── The second creator ─────────────────────────────────────────────────
+/** The second creator: stored, else the first OWNER_NUMBERS entry. Never the bot account. */
+const secondCreator = () => {
+    if (state.owner.number || state.owner.lid) return state.owner;
+    return config.owner.numbers[0] ? { number: config.owner.numbers[0], lid: '' } : { number: '', lid: '' };
+};
+
+export const hasMainOwner = () => {
+    const c = secondCreator();
+    return Boolean(c.number || c.lid);
+};
 
 export const isMainOwner = (message) => {
     const list = ids(message);
-    return matches(state.owner, list) || config.owner.numbers.some((n) => list.includes(n));
+    return Boolean(list.length) && matches(secondCreator(), list) && !isBotAccount({ senderNumber: message.senderNumber, senderLid: message.senderLid });
+};
+
+/** Removes the second creator (bot account only; checked by the caller). */
+export const clearMainOwner = async () => {
+    const removed = { ...state.owner };
+    state.owner = { number: '', lid: '' };
+    await save();
+    return removed;
+};
+
+/** Removes every co-owner. Returns how many were removed. */
+export const clearAdmins = async () => {
+    const count = state.admins.length;
+    state.admins = [];
+    await save();
+    return count;
 };
 
 export const isAdmin = (message) => {
@@ -108,7 +158,7 @@ export const isAdmin = (message) => {
 };
 
 /** Full owner permissions: main owner, admins, or the linked bot account itself. */
-export const isOwner = (message) => Boolean(message.fromMe) || isMainOwner(message) || isAdmin(message);
+export const isOwner = (message) => isBotAccount(message) || isMainOwner(message) || isAdmin(message);
 
 export const getOwners = () => structuredClone(state);
 
@@ -137,7 +187,8 @@ export const addAdmin = async ({ number = '', lid = '', name = '' }) => {
     const entry = { number: digits(number), lid: digits(lid), name, addedAt: new Date().toISOString() };
     if (!entry.number && !entry.lid) throw new Error('No number given.');
     const list = [entry.number, entry.lid].filter(Boolean);
-    if (matches(state.owner, list)) throw new Error('This is already the main owner.');
+    if (matches(state.owner, list)) throw new Error('This is already a creator.');
+    if (matches(bot, list)) throw new Error('This is the bot account (permanent creator).');
     if (state.admins.some((a) => matches(a, list))) throw new Error('Already an owner.');
     state.admins.push(entry);
     await save();
@@ -155,6 +206,7 @@ export const removeAdmin = async (value) => {
 
 /** Sets the main owner (used by the one-time claim, or by the current main owner). */
 export const setMainOwner = async ({ number = '', lid = '' }) => {
+    if (matches(bot, [digits(number), digits(lid)].filter(Boolean))) throw new Error('The bot account is already the permanent creator.');
     state.owner = { number: digits(number), lid: digits(lid) };
     const list = [state.owner.number, state.owner.lid].filter(Boolean);
     state.admins = state.admins.filter((a) => !matches(a, list));

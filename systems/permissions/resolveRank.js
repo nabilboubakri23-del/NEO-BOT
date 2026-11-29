@@ -1,26 +1,34 @@
-import { isAdmin as isCoOwner, isMainOwner } from '../owners/ownerStore.js';
+import { isAdmin as isCoOwner, isBotAccount, isMainOwner } from '../owners/ownerStore.js';
 import { isBanned } from '../users/userStore.js';
+import { earnedRank } from '../xp/xpStore.js';
 import { getStoredRank } from './rankStore.js';
-import { DEFAULT_RANK, getRank } from './ranks.js';
+import { DEFAULT_RANK, getRank, levelOf } from './ranks.js';
 
 /**
  * Works out the rank of a person from the one place each rank lives:
  *
- *   creator    linked account (fromMe) or the main owner   → ownerStore
- *   owner      co-owners ("admins" in data/owners.json)     → ownerStore
- *   banned     banned flag on the user record               → userStore
- *   moderator / vip / premium (maybe temporary)             → rankStore
- *   user       everyone else
+ *   creator (root) the bot account itself: permanent       → ownerStore (bot account)
+ *   creator        the second creator (at most one)          → ownerStore (owner)
+ *   owner          co-owners ("admins" in data/owners.json)  → ownerStore
+ *   banned         banned flag on the user record            → userStore
+ *   moderator / vip / premium granted (maybe temporary)      → rankStore
+ *   premium / vip  earned with season XP (max VIP)           → xpStore
+ *   user           everyone else
  *
+ * A granted rank and an XP rank never add up: the higher one applies.
  * `person` is a message or { senderNumber, senderLid, fromMe }.
- * Returns { name, level, emoji, label, perks, source, expiresAt }.
+ * Returns { name, level, emoji, label, perks, source, expiresAt, root }.
  */
 export const resolveRank = (person) => {
-    const make = (name, source, extra = {}) => ({ ...getRank(name), source, expiresAt: null, ...extra });
-    if (person.fromMe || isMainOwner(person)) return make('creator', 'owners');
+    const make = (name, source, extra = {}) => ({ ...getRank(name), source, expiresAt: null, root: false, ...extra });
+    if (isBotAccount(person)) return make('creator', 'bot', { root: true });
+    if (isMainOwner(person)) return make('creator', 'owners');
     if (isCoOwner(person)) return make('owner', 'owners');
     if (isBanned(person)) return make('banned', 'users');
-    const stored = getStoredRank({ number: person.senderNumber, lid: person.senderLid });
+    const who = { number: person.senderNumber || '', lid: person.senderLid || '' };
+    const stored = getStoredRank(who);
+    const earned = earnedRank(who);
+    if (earned && levelOf(earned) > levelOf(stored?.rank)) return make(earned, 'xp');
     if (stored) return make(stored.rank, 'ranks', { expiresAt: stored.expiresAt, grantedBy: stored.grantedBy, reason: stored.reason });
     return make(DEFAULT_RANK, 'default');
 };

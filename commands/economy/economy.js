@@ -1,6 +1,8 @@
 import config from '../../config/config.js';
 import { claimReward, getAccount, leaderboard, positionOf, transferCoins } from '../../systems/economy/economyStore.js';
 import { bar, CLAIMS, progress, titleFor } from '../../systems/economy/levels.js';
+import { getXpAccount, xpLeaderboard, xpPosition } from '../../systems/xp/xpStore.js';
+import { tierFor, tierProgress } from '../../systems/xp/xpRules.js';
 import { formatRemaining } from '../../utils/duration.js';
 import { mentionTarget } from '../../utils/mentions.js';
 import { box } from '../../utils/formatter.js';
@@ -20,7 +22,7 @@ const send = (sock, message, title, lines, mentions = []) => sock.sendMessage(me
 
 export const profile = {
     name: 'profile',
-    aliases: ['level', 'xp', 'me'],
+    aliases: ['level', 'me'],
     category: 'games',
     description: 'Your (or someone\'s) level, XP, coins and wins.',
     usage: '[number|@mention|reply]',
@@ -32,19 +34,25 @@ export const profile = {
         const p = progress(account.xp);
         const tag = mentionTarget(who);
         const position = positionOf(who);
+        const xpNow = getXpAccount(who);
+        const season = tierProgress(xpNow?.earned || 0);
+        const weekPos = xpNow?.earned ? xpPosition(who) : 0;
         await send(
             sock,
             message,
             'PROFILE',
             [
                 `${tag.text}${account.name ? ` (${account.name})` : ''}`,
-                `Title: ${titleFor(p.level)}`,
-                `Level: ${p.level}`,
-                `XP: ${account.xp}  ${bar(p.percent)} ${p.percent}%`,
-                `Next level in: ${p.needed - p.into} XP`,
+                `[ THIS WEEK ]`,
+                `Tier: ${season.tier.emoji} ${season.tier.name}  ${bar(season.percent)} ${season.percent}%`,
+                `Earned: ${xpNow?.earned || 0} XP  ·  wallet ${xpNow?.wallet || 0} XP${weekPos ? `  ·  #${weekPos}` : ''}`,
+                `[ ALL TIME ]`,
+                `Level ${p.level} · ${titleFor(p.level)} · ${account.xp} XP`,
                 `Coins: 🪙 ${account.coins}`,
                 `Game wins: ${account.wins || 0}`,
-                position ? `Leaderboard: #${position}` : null
+                position ? `All-time board: #${position}` : null,
+                '',
+                `Season details: ${P}xp`
             ],
             [tag.jid]
         );
@@ -72,26 +80,26 @@ export const daily = {
     }
 };
 
-const BOARDS = { xp: 'XP', coins: 'COINS', wins: 'WINS' };
+const BOARDS = { xp: 'XP THIS WEEK', alltime: 'ALL-TIME XP', coins: 'COINS', wins: 'WINS' };
 
 export const leaderboardCommand = {
     name: 'leaderboard',
     aliases: ['lb', 'top'],
     category: 'games',
-    description: 'Top 10 by XP, coins or game wins.',
-    usage: '[xp|coins|wins]',
+    description: 'Top 10 by weekly XP, all-time XP, coins or game wins.',
+    usage: '[xp|alltime|coins|wins]',
     permission: 'public',
     cooldown: 10,
     async execute(sock, message, args) {
         const by = BOARDS[String(args[0] || 'xp').toLowerCase()] ? String(args[0] || 'xp').toLowerCase() : 'xp';
-        const list = leaderboard(by, 10);
+        const list = by === 'xp' ? xpLeaderboard(10) : leaderboard(by === 'alltime' ? 'xp' : by, 10);
         const tags = list.map(mentionTarget);
         const medal = (i) => ['🥇', '🥈', '🥉'][i] || `${i + 1}.`;
         await send(
             sock,
             message,
             `TOP ${BOARDS[by]}`,
-            list.length ? list.map((a, i) => `${medal(i)} ${tags[i].text} — ${by === 'xp' ? `${a.xp} XP (lvl ${progress(a.xp).level})` : a[by]}`) : ['Nobody yet. Chat, play games and claim rewards!'],
+            list.length ? list.map((a, i) => `${medal(i)} ${tags[i].text} — ${by === 'xp' ? `${a.earned} XP · ${tierFor(a.earned).emoji} ${tierFor(a.earned).name}` : by === 'alltime' ? `${a.xp} XP (lvl ${progress(a.xp).level})` : a[by]}`) : ['Nobody yet. Chat, play games and claim rewards!'],
             tags.map((t) => t.jid)
         );
     }

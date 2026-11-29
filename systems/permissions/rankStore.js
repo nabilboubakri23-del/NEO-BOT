@@ -92,6 +92,15 @@ export const removeStoredRank = (person) => {
     return entry;
 };
 
+/** Removes every stored rank. Returns how many were removed. */
+export const clearStoredRanks = () => {
+    if (!doc) return 0;
+    const count = Object.keys(doc).length;
+    for (const key of Object.keys(doc)) delete doc[key];
+    docStore.touch(NAME);
+    return count;
+};
+
 /** Live entries, optionally only one rank. */
 export const listStoredRanks = (rank = null) => {
     cleanExpired();

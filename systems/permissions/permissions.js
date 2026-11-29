@@ -1,5 +1,6 @@
 import { findParticipant, getGroup, isParticipantAdmin } from '../groups/groupCache.js';
 import { getOverride, isAllowed, isDenied, isLocked } from './commandOverrides.js';
+import { noteBotAccount } from '../owners/ownerStore.js';
 import { resolveRank } from './resolveRank.js';
 import { atLeast, badge, DEFAULT_RANK, getRank, isRankName, levelOf, rankName } from './ranks.js';
 
@@ -94,12 +95,14 @@ export const createAccess = (sock, message) => {
         groupPromise ||= getGroup(sock, message.chat);
         return groupPromise;
     };
+    noteBotAccount(sock?.user); // the linked number is creator #1 even when mentioned as a target
     const rank = resolveRank(message);
     return {
         subject: { senderNumber: message.senderNumber || '', senderLid: message.senderLid || '' },
         rank,
         level: rank.level,
         isCreator: rank.name === 'creator',
+        isRoot: Boolean(rank.root), // the bot account itself
         isMainOwner: rank.name === 'creator', // kept for older code
         isOwner: rank.level >= levelOf('owner'),
         atLeast: (name) => atLeast(rank.name, name),

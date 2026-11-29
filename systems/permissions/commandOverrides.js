@@ -104,6 +104,15 @@ export const clearException = (command, person) => {
     return removed;
 };
 
+/** Removes every per-user "allow" (personal access). Deny lists and locks stay. Returns how many. */
+export const clearAllowExceptions = () => {
+    const d = ensure();
+    const count = Object.values(d.allow).reduce((n, list) => n + list.length, 0);
+    d.allow = {};
+    save();
+    return count;
+};
+
 /** Every command with a runtime change, for ".perm list". */
 export const listOverrides = () => {
     const d = doc || { overrides: {}, locked: {}, allow: {}, deny: {} };

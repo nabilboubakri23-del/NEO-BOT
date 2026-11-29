@@ -319,9 +319,11 @@ class CommandHandler {
 
         const started = Date.now();
         let failed = false;
+        let errored = false; // any error, even a clean user-facing one (no XP for those)
         try {
             await executor();
         } catch (error) {
+            errored = true;
             if (error?.code === 'SEND_DROPPED') return; // anti-ban held the reply back on purpose
             failed = !error?.expose;
             if (failed) events.emit('command:error', { sock, message, command, error });
@@ -329,7 +331,7 @@ class CommandHandler {
         } finally {
             if (typing) sock.sendPresenceUpdate?.('paused', message.chat).catch(() => {});
             countCommand(command.name, { failed });
-            events.emit('command:after', { sock, message, command, ctx, ok: !failed, ms: Date.now() - started });
+            events.emit('command:after', { sock, message, command, ctx, ok: !failed, succeeded: !errored, ms: Date.now() - started });
             log.info({ command: command.name, source: ctx.source, group: message.isGroup, ms: Date.now() - started, ok: !failed }, 'Command handled.');
         }
     }

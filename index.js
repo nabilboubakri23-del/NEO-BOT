@@ -22,6 +22,7 @@ import pluginManager from './systems/plugins/pluginManager.js';
 import { loadPermissions } from './systems/permissions/index.js';
 import { installModerationGuard, loadModeration } from './systems/moderation/index.js';
 import { loadEconomy } from './systems/economy/economyStore.js';
+import { loadXp } from './systems/xp/xpStore.js';
 
 const log = logger.child({ module: 'main' });
 
@@ -62,7 +63,7 @@ const main = async () => {
     await docStore.init();
     await initOwners(); // owners live in the database: survive redeploys
     await applySavedChanges().catch((error) => log.error(`Saved code changes not applied: ${describeError(error)}`)); // before commands load
-    await Promise.all([loadSettings(), loadUsers(), loadStats(), loadPermissions(), loadModeration(), loadEconomy()]);
+    await Promise.all([loadSettings(), loadUsers(), loadStats(), loadPermissions(), loadModeration(), loadEconomy(), loadXp()]);
     installModerationGuard(); // before plugins, so removed messages never reach plugin hooks
     pluginManager.attach(commandHandler);
     await pluginManager.load(); // also (re)loads commands, merging plugin commands in

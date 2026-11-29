@@ -108,6 +108,36 @@ Alternatively set `AUTH_METHOD=qr` or `AUTH_METHOD=phone` + `PAIRING_NUMBER`.
 | **Owner** | | |
 | `.join <link>` · `.leave` · `.setbotpp` | 👑 owner+ | Join a group, leave this group, bot profile picture. |
 
+## Weekly XP and hardened ranks (v1.25.0)
+
+### Creators (max 2)
+- 🔱 #1 is the **bot account** (the linked number): permanent. Nobody can target, ban, demote or replace it, not even the other creator. It can change everyone's rank.
+- 🔱 #2 is chosen **only by the bot account**: `.owner creator <user>` (replaces the old one) · `.owner creator del`. `MAIN_OWNER` seeds it on first run; extra `OWNER_NUMBERS` are ignored. `.owner claim` is disabled.
+
+### Rank caps
+`.rank limit` shows them: 👑 Owner 5 · 🛡️ Moderator 10 · 🌟 VIP 20 · 💎 Premium 50 (granted ranks). Only the bot account changes them: `.rank limit vip 30`.
+
+### Wipe
+`.rank wipe` (both creators, with a 60 s confirm code): every owner, moderator, VIP and Premium becomes 👤 User, personal `.perm allow` access is removed and XP ranks pause until the next season. Creators, bans, locks and XP stay.
+
+### Season XP (`.xp`)
+| Rule | Value |
+|---|---|
+| Season | Monday 00:00 (Africa/Casablanca) to next Monday: everyone back to 0 XP |
+| Earned XP | Commands that finish without an error (by category: games 12, AI / downloads 8, media 6 …), chat 4–9 XP a minute, games. Repeats in 45 s give 0; after 15 uses a day half, after 40 nothing; private chat half. Caps a day: commands 600, chat 200, games 600 |
+| Tiers | 64 usage tiers (Wood I … Legend IV, Mythic, Immortal, Celestial, Divine) from earned XP. Not permissions |
+| XP ranks | 💎 Premium at 2000 earned, 🌟 VIP at 6000 (maximum). Kept one more week after the season, then earned again. A higher granted rank always wins |
+| Wallet | Spendable XP (earned XP adds to it). Only the wallet can be sent, sold, stolen or spent: tiers and XP ranks can't be bought or given, not even by a creator |
+| `.rob <user>` | Groups only: both need 300 earned XP, 35% chance (+15% lockpick), 4 a day, 90 min apart, victim safe 4 h, caught = pay 50% of the attempt. Staff (moderator+) don't play |
+| `.xp send <user> <n>` | 10–500 XP, 10% tax burned, 1000 sent / 1500 received a day |
+| `.xp sell <n>` / `.xp buy <n>` | 1 XP → 3 coins (1000/day) · 5 coins → 1 XP (300/day) |
+| `.xp offer <user> <xp> <coins>` | Sell XP to someone for coins (5% tax), `.xp accept` within 2 min |
+| `.xp shop` / `.xp get <item>` | 🛡️ shield 6 h (250) · ⚡ boost x1.5 for 1 h (300) · 🗝️ lockpick (150) |
+| `.xp top · tiers · season · rules · log` | Leaderboard, tiers, season, rules, your last moves |
+| `.xp give/take <user> <n>` | Creators, wallet only, audited · `.xp newseason`: bot account |
+
+Earning runs in the `xp` plugin (`.plugins disable xp` stops it). `.profile` and `.leaderboard` show the week; all-time levels stay as a stat (`.leaderboard alltime`).
+
 ## Moderation, Media & Games (v1.4.0)
 
 Ported from the Pomni AI bot and rewritten for NEO BOT's architecture (ranks, docStore, event bus, plugins).
