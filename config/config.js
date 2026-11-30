@@ -89,7 +89,9 @@ const config = Object.freeze({
         // Browser based authentication for cloud hosting
         enabled: toBool(process.env.WEB_SETUP_ENABLED, !process.stdin.isTTY),
         port: toInt(process.env.PORT || process.env.WEB_SETUP_PORT, 3000),
-        token: process.env.WEB_SETUP_TOKEN || ''
+        token: process.env.WEB_SETUP_TOKEN || '',
+        // Bearer token for the sub-bot control API used by the Relay dashboard (min 24 chars)
+        subBotControlToken: process.env.SUBBOT_CONTROL_TOKEN || ''
     }),
 
     antiban: Object.freeze({

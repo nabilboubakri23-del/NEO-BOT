@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import config from '../config/config.js';
 import authentication from './authentication.js';
 import { child } from './logger.js';
+import subBotControl from './subBotControl.js';
 
 const log = child('setup-server');
 
@@ -130,6 +131,10 @@ export const startSetupServer = () => {
             }
             if (req.method === 'GET' && url.pathname === '/') {
                 return send(res, 200, PAGE, 'text/html; charset=utf-8');
+            }
+            if (url.pathname.startsWith('/api/subbots/')) {
+                const result = await subBotControl(req, url, readBody);
+                return send(res, result.status, result.body);
             }
             if (!authorized(req, url)) return send(res, 401, { error: 'Unauthorized' });
 

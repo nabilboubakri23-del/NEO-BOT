@@ -240,6 +240,7 @@ class SubBotManager {
                 if (entry.state === 'connected') return;
                 entry.state = 'pairing';
                 entry.authDeadlineAt ||= Date.now() + AUTH_TIMEOUT_MS;
+                if (typeof message.code === 'string' && /^[A-Z0-9-]{6,12}$/.test(message.code)) entry.pairingCode = message.code;
                 await this.#save();
                 if (typeof message.code === 'string' && /^[A-Z0-9-]{6,12}$/.test(message.code)) {
                     await this.#notify(entry, `رمز ربط البوت الفرعي الخاص بك: *${message.code}*\n\nفي واتساب: الأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف، ثم أدخل الرمز.\nالرمز مخصص لرقمك، لا تشاركه مع أحد. تنتهي مهلة الربط خلال ١٠ دقائق.`);
@@ -254,6 +255,7 @@ class SubBotManager {
                     await this.#notify(entry, 'أُوقف الربط لأن رقم واتساب المرتبط لا يطابق رقم صاحب الطلب. أرسل .subbot start من الرقم الصحيح.');
                     return;
                 }
+                delete entry.pairingCode;
                 if (!entry.connectedAt) {
                     entry.connectedAt = Date.now();
                     entry.expiresAt = cappedExpiry(entry.connectedAt, config.subBot.runtimeMs);
