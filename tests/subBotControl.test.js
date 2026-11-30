@@ -19,5 +19,6 @@ test('sub-bot control API: token, start, status, stop', async () => {
     const started = await call('POST', '/api/subbots/start', { ownerNumber: '+212600000000', method: 'phone' });
     assert.equal(started.body.session.pairingCode, 'ABCD-1234');
     assert.equal((await call('GET', '/api/subbots/status?ownerNumber=212600000000')).body.session.state, 'pairing');
+    assert.equal((await call('GET', '/dashboard/v1/sessions/status?ownerNumber=212600000000')).body.ok, true);
     assert.deepEqual((await call('POST', '/api/subbots/stop', { ownerNumber: '212600000000' })).body, { ok: true, found: true });
 });
