@@ -4,7 +4,7 @@ import subBotManager from '../systems/subbots/subBotManager.js';
 
 /**
  * Sub-bot control API for the Relay dashboard.
- * Auth: "Authorization: Bearer <SUBBOT_CONTROL_TOKEN>" (disabled when the token is unset or shorter than 24 chars).
+ * Auth: "Authorization: Bearer <SUBBOT_CONTROL_TOKEN>" (SUBBOT_CONTROL_TOKEN, else WEB_SETUP_TOKEN; disabled when shorter than 16 chars).
  *   POST /api/subbots/start   {ownerNumber, method}  -> {session}
  *   GET  /api/subbots/status?ownerNumber=...         -> {session}
  *   POST /api/subbots/stop    {ownerNumber}          -> {ok, found}
@@ -12,8 +12,9 @@ import subBotManager from '../systems/subbots/subBotManager.js';
  * Linking uses a pairing code (method "phone"); the code is also sent to the owner on WhatsApp.
  */
 const tokenOk = (req) => {
-    const expected = config.setupServer.subBotControlToken;
-    if (!expected || expected.length < 24) return null;
+    // Falls back to WEB_SETUP_TOKEN so the Relay dashboard works without a second Render variable.
+    const expected = config.setupServer.subBotControlToken || config.setupServer.token;
+    if (!expected || expected.length < 16) return null;
     const given = Buffer.from(req.headers.authorization?.replace(/^Bearer\s+/i, '') || '');
     const want = Buffer.from(expected);
     return given.length === want.length && crypto.timingSafeEqual(given, want);
