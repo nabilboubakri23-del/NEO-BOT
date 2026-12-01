@@ -38,7 +38,8 @@ export const publicSession = (entry) => entry ? {
         : entry.authDeadlineAt && entry.state !== 'connected' ? new Date(entry.authDeadlineAt).toISOString() : null,
     qrDataUrl: null,
     pairingCode: entry.state === 'pairing' ? entry.pairingCode || null : null,
-    message: entry.state === 'pairing' ? 'WhatsApp > Linked devices > Link with phone number, then enter the code.' : null
+    message: entry.state === 'pairing' ? 'WhatsApp > Linked devices > Link with phone number, then enter the code.'
+        : entry.state === 'failed' && entry.lastError ? `Worker error: ${entry.lastError}` : null
 } : null;
 
 const ALIASES = { '/dashboard/v1/sessions/start': '/api/subbots/start', '/dashboard/v1/sessions/status': '/api/subbots/status', '/dashboard/v1/sessions/stop': '/api/subbots/stop' };

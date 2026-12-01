@@ -204,9 +204,12 @@ class SubBotManager {
         const child = this.spawnProcess(process.execPath, [path.join(this.rootDir, 'index.js'), '--subbot-worker'], {
             cwd: this.rootDir,
             env,
-            stdio: ['ignore', 'ignore', 'ignore', 'ipc']
+            stdio: ['ignore', 'ignore', 'pipe', 'ipc']
         });
         this.children.set(key, child);
+        // Keep the tail of the worker's stderr so a crash is visible in logs and in the status API.
+        let stderrTail = '';
+        child.stderr?.on('data', (chunk) => { stderrTail = (stderrTail + chunk).slice(-1500); });
         child.on('message', (message) => this.#onWorkerMessage(key, message).catch((error) => log.warn(`Sub-bot status update failed: ${describeError(error)}`)));
         child.on('error', (error) => {
             log.error({ ownerKey: key }, `Sub-bot worker failed: ${describeError(error)}`);
@@ -221,8 +224,9 @@ class SubBotManager {
             const current = this.registry?.entries?.[key];
             if (current && ['starting', 'pairing', 'connected', 'restarting'].includes(current.state)) {
                 current.state = 'failed';
+                current.lastError = (stderrTail.trim().split('\n').filter(Boolean).slice(-3).join(' | ') || `exit ${code ?? signal}`).slice(0, 400);
                 this.#save().catch(() => {});
-                log.warn({ ownerKey: key, code, signal }, 'Sub-bot worker exited unexpectedly.');
+                log.warn({ ownerKey: key, code, signal, stderr: stderrTail.slice(-800) }, 'Sub-bot worker exited unexpectedly.');
                 this.#notify(current, 'توقف البوت الفرعي بشكل غير متوقع؛ بياناتك محفوظة. أرسل .subbot start لإعادة الربط.').catch(() => {});
             }
         });
@@ -287,6 +291,8 @@ class SubBotManager {
                 }
                 break;
             case 'worker-error':
+                entry.lastError = String(message.reason || '').slice(0, 400);
+                await this.#save();
                 log.warn({ ownerKey: key, reason: String(message.reason || '').slice(0, 160) }, 'Sub-bot worker reported an error.');
                 break;
             default:
