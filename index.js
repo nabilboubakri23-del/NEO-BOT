@@ -68,6 +68,8 @@ if (isSubBotWorker) {
     authentication.on('status', (status) => {
         if (status.state === 'waiting_qr') {
             sendWorkerStage('waiting-for-handshake');
+        } else if (status.state === 'qr_ready' && status.qrDataUrl) {
+            sendWorkerMessage({ type: 'qr-code', qrDataUrl: status.qrDataUrl });
         } else if (status.state === 'pairing_code' && status.pairingCode) {
             sendWorkerMessage({ type: 'pairing-code', code: status.pairingCode });
         } else if (status.state === 'error') {

@@ -28,8 +28,9 @@ export const subBotPaths = (rootDir, ownerKey) => {
 export const cappedExpiry = (connectedAt, requestedRuntimeMs = MAX_RUNTIME_MS) =>
     connectedAt + Math.min(MAX_RUNTIME_MS, Math.max(60_000, Number(requestedRuntimeMs) || MAX_RUNTIME_MS));
 
-export const makeSubBotEnv = ({ baseEnv = process.env, ownerNumber, ownerKey, expiresAt = 0, authDeadlineAt = 0, rootDir = ROOT }) => {
+export const makeSubBotEnv = ({ baseEnv = process.env, ownerNumber, ownerKey, method = 'phone', expiresAt = 0, authDeadlineAt = 0, rootDir = ROOT }) => {
     const paths = subBotPaths(rootDir, ownerKey);
+    const authMethod = method === 'qr' ? 'qr' : 'phone';
     const mongoBase = String(baseEnv.MONGODB_DB || 'neobot').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 34) || 'neobot';
     return {
         ...baseEnv,
@@ -38,11 +39,12 @@ export const makeSubBotEnv = ({ baseEnv = process.env, ownerNumber, ownerKey, ex
         SUBBOT_OWNER_NUMBER: ownerNumber,
         SUBBOT_EXPIRES_AT: String(expiresAt || 0),
         SUBBOT_AUTH_DEADLINE: String(expiresAt ? 0 : authDeadlineAt || Date.now() + AUTH_TIMEOUT_MS),
+        SUBBOT_AUTH_METHOD: authMethod,
         BOT_NAME: 'NEO Sub Bot',
         MAIN_OWNER: ownerNumber,
         OWNER_NUMBERS: '',
-        AUTH_METHOD: 'phone',
-        PAIRING_NUMBER: ownerNumber,
+        AUTH_METHOD: authMethod,
+        PAIRING_NUMBER: authMethod === 'phone' ? ownerNumber : '',
         WEB_SETUP_ENABLED: 'false',
         KEEP_ALIVE_URL: '',
         SESSION_DIR: paths.session,
@@ -139,27 +141,34 @@ class SubBotManager {
         }));
     }
 
-    async start({ ownerNumber, ownerLid = '', sock } = {}) {
+    async start({ ownerNumber, ownerLid = '', sock, method } = {}) {
         await this.init();
         this.mainSocket = sock || this.mainSocket;
         const number = digits(ownerNumber);
         if (!VALID_PHONE.test(number)) throw new Error('تعذر تحديد رقم واتساب صالح لحسابك. استخدم الأمر في محادثة خاصة.');
+        if (method !== undefined && method !== 'phone' && method !== 'qr') throw new Error('Invalid sub-bot authentication method.');
+        const requestedMethod = method || null;
         const key = subBotOwnerKey(number);
         return this.operationLock.runExclusive(async () => {
             const existing = this.registry.entries[key];
-            if (existing && this.children.has(key) && ['starting', 'pairing', 'connected', 'restarting'].includes(existing.state)) {
+            if (existing && this.children.has(key) && ['starting', 'pairing', 'connected', 'restarting'].includes(existing.state)
+                && (!requestedMethod || (existing.method || 'phone') === requestedMethod)) {
                 return { entry: existing, alreadyRunning: true };
             }
 
             const active = Object.values(this.registry.entries).filter((item) => ['starting', 'pairing', 'connected', 'restarting'].includes(item.state)).length;
             if (active >= this.maxActive && !existing) throw new Error(`وصل النظام إلى الحد الأقصى (${this.maxActive}) للبوتات الفرعية المتزامنة.`);
 
+            const authMethod = requestedMethod || existing?.method || 'phone';
             if (existing) await this.#stopEntry(key, existing, 'stopped', true);
             const now = Date.now();
             const entry = {
                 ownerNumber: number,
                 ownerLid: digits(ownerLid),
+                method: authMethod,
                 state: 'starting',
+                qrDataUrl: null,
+                pairingCode: null,
                 createdAt: now,
                 connectedAt: 0,
                 expiresAt: 0,
@@ -196,6 +205,7 @@ class SubBotManager {
             baseEnv: process.env,
             ownerNumber: entry.ownerNumber,
             ownerKey: key,
+            method: entry.method || 'phone',
             expiresAt: entry.expiresAt || 0,
             authDeadlineAt: entry.authDeadlineAt || 0,
             rootDir: this.rootDir
@@ -254,14 +264,26 @@ class SubBotManager {
                 break;
             }
             case 'pairing-code': {
-                if (entry.state === 'connected') return;
+                if (entry.state === 'connected' || (entry.method || 'phone') !== 'phone') return;
                 entry.state = 'pairing';
                 entry.authDeadlineAt ||= Date.now() + AUTH_TIMEOUT_MS;
                 if (typeof message.code === 'string' && /^[A-Z0-9-]{6,12}$/.test(message.code)) entry.pairingCode = message.code;
+                delete entry.qrDataUrl;
                 await this.#save();
                 if (typeof message.code === 'string' && /^[A-Z0-9-]{6,12}$/.test(message.code)) {
                     await this.#notify(entry, `رمز ربط البوت الفرعي الخاص بك: *${message.code}*\n\nفي واتساب: الأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف، ثم أدخل الرمز.\nالرمز مخصص لرقمك، لا تشاركه مع أحد. تنتهي مهلة الربط خلال ١٠ دقائق.`);
                 }
+                break;
+            }
+            case 'qr-code': {
+                if (entry.state === 'connected' || entry.method !== 'qr') return;
+                const qrDataUrl = message.qrDataUrl;
+                if (typeof qrDataUrl !== 'string' || qrDataUrl.length > 100_000 || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(qrDataUrl)) return;
+                entry.state = 'pairing';
+                entry.authDeadlineAt ||= Date.now() + AUTH_TIMEOUT_MS;
+                entry.qrDataUrl = qrDataUrl;
+                delete entry.pairingCode;
+                await this.#save();
                 break;
             }
             case 'connected': {
@@ -273,6 +295,7 @@ class SubBotManager {
                     return;
                 }
                 delete entry.pairingCode;
+                delete entry.qrDataUrl;
                 if (!entry.connectedAt) {
                     entry.connectedAt = Date.now();
                     entry.expiresAt = cappedExpiry(entry.connectedAt, config.subBot.runtimeMs);
@@ -289,6 +312,8 @@ class SubBotManager {
             case 'auth-error':
                 if (entry.state !== 'connected') {
                     entry.state = 'failed';
+                    delete entry.pairingCode;
+                    delete entry.qrDataUrl;
                     await this.#save();
                     await this.#notify(entry, 'تعذر إكمال ربط البوت الفرعي. أرسل .subbot start لإنشاء جلسة جديدة.');
                 }

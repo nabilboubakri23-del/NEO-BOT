@@ -40,11 +40,23 @@ test('worker environment overrides main identity and namespaces session and data
     assert.equal(env.MAIN_OWNER, '212600000009');
     assert.equal(env.OWNER_NUMBERS, '');
     assert.equal(env.WEB_SETUP_ENABLED, 'false');
+    assert.equal(env.SUBBOT_AUTH_METHOD, 'phone');
+    assert.equal(env.AUTH_METHOD, 'phone');
     assert.equal(env.PAIRING_NUMBER, '212600000009');
     assert.equal(env.SESSION_DIR, `/srv/neo/storage/subbots/${key}/session`);
     assert.equal(env.BOT_DATA_DIR, `/srv/neo/storage/subbots/${key}/data`);
     assert.equal(env.MONGODB_DB, `main_bot_sub_${key}`);
     assert.notEqual(env.MONGODB_DB, 'main bot');
+});
+
+test('QR worker environment selects QR authentication and does not inherit a phone number', () => {
+    const env = makeSubBotEnv({
+        baseEnv: { AUTH_METHOD: 'phone', PAIRING_NUMBER: '1111111111' },
+        ownerNumber: '212600000008', ownerKey: subBotOwnerKey('212600000008'), method: 'qr', rootDir: '/srv/neo'
+    });
+    assert.equal(env.SUBBOT_AUTH_METHOD, 'qr');
+    assert.equal(env.AUTH_METHOD, 'qr');
+    assert.equal(env.PAIRING_NUMBER, '');
 });
 
 test('child runtime cannot exceed the four-hour hard cap', () => {
@@ -99,8 +111,8 @@ test('manager gives one process to each owner and stop clears only that owner se
     const ownerA = '212600000011';
     const ownerB = '212600000012';
     const [startedA, duplicateA] = await Promise.all([
-        manager.start({ ownerNumber: ownerA, sock: socket }),
-        manager.start({ ownerNumber: ownerA, sock: socket })
+        manager.start({ ownerNumber: ownerA, method: 'qr', sock: socket }),
+        manager.start({ ownerNumber: ownerA, method: 'qr', sock: socket })
     ]);
     const startedB = await manager.start({ ownerNumber: ownerB, sock: socket });
 
@@ -109,7 +121,16 @@ test('manager gives one process to each owner and stop clears only that owner se
     assert.equal(startedB.alreadyRunning, false);
     assert.equal(children.length, 2);
     assert.equal(children[0].args.at(-1), '--subbot-worker');
+    assert.equal(children[0].options.env.AUTH_METHOD, 'qr');
+    assert.equal(children[0].options.env.PAIRING_NUMBER, '');
+    assert.equal(children[1].options.env.AUTH_METHOD, 'phone');
     assert.notEqual(children[0].options.env.BOT_DATA_DIR, children[1].options.env.BOT_DATA_DIR);
+    children[0].proc.emit('message', { type: 'qr-code', qrDataUrl: 'data:image/png;base64,AA==' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal((await manager.status({ ownerNumber: ownerA })).qrDataUrl, 'data:image/png;base64,AA==');
+    const switchedA = await manager.start({ ownerNumber: ownerA, method: 'phone', sock: socket });
+    assert.equal(switchedA.alreadyRunning, false);
+    assert.equal((await manager.status({ ownerNumber: ownerA })).method, 'phone');
     assert.equal(await manager.status({ ownerNumber: '212600000099' }), null);
 
     const stopped = await manager.stop({ ownerNumber: ownerA });

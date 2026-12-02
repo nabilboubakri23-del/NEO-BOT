@@ -26,8 +26,8 @@ const buildLogger = () => {
 
 const logger = buildLogger();
 
-/** Silent/limited logger passed to Baileys so it cannot leak session data. */
-export const baileysLogger = pino({ level: config.logging.baileysLevel, redact: { paths: REDACT, censor: '[REDACTED]' } });
+/** Keep Baileys internals silent: some library info logs serialize nested Signal session keys. */
+export const baileysLogger = pino({ level: 'silent', redact: { paths: REDACT, censor: '[REDACTED]' } });
 
 export const child = (module) => logger.child({ module });
 

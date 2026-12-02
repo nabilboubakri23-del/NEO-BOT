@@ -9,7 +9,7 @@ import subBotManager from '../systems/subbots/subBotManager.js';
  *   GET  /api/subbots/status?ownerNumber=...         -> {session}
  *   POST /api/subbots/stop    {ownerNumber}          -> {ok, found}
  * Same routes under /dashboard/v1/sessions/{start,status,stop} (Relay's whatsappClient).
- * Linking uses a pairing code (method "phone"); the code is also sent to the owner on WhatsApp.
+ * Linking supports QR and phone pairing; phone codes are also sent to the owner on WhatsApp.
  */
 const tokenOk = (req) => {
     // Falls back to WEB_SETUP_TOKEN so the Relay dashboard works without a second Render variable.
@@ -32,13 +32,14 @@ const number = (value) => {
 
 export const publicSession = (entry) => entry ? {
     state: entry.state,
-    method: 'phone',
+    method: entry.method === 'qr' ? 'qr' : 'phone',
     createdAt: entry.createdAt ? new Date(entry.createdAt).toISOString() : null,
     expiresAt: entry.expiresAt ? new Date(entry.expiresAt).toISOString()
         : entry.authDeadlineAt && entry.state !== 'connected' ? new Date(entry.authDeadlineAt).toISOString() : null,
-    qrDataUrl: null,
-    pairingCode: entry.state === 'pairing' ? entry.pairingCode || null : null,
-    message: entry.state === 'pairing' ? 'WhatsApp > Linked devices > Link with phone number, then enter the code.'
+    qrDataUrl: entry.state === 'pairing' && entry.method === 'qr' ? entry.qrDataUrl || null : null,
+    pairingCode: entry.state === 'pairing' && entry.method !== 'qr' ? entry.pairingCode || null : null,
+    message: entry.state === 'pairing' ? entry.method === 'qr' ? 'Open WhatsApp > Linked devices > Link a device, then scan this QR code.'
+        : 'WhatsApp > Linked devices > Link with phone number, then enter the code.'
         : entry.state === 'failed' && entry.lastError ? `Worker error: ${entry.lastError}` : null
 } : null;
 
@@ -57,7 +58,14 @@ export default async function subBotControl(req, rawUrl, readBody, manager = sub
         }
         const body = req.method === 'POST' ? JSON.parse((await readBody(req)) || '{}') : {};
         if (req.method === 'POST' && url.pathname === '/api/subbots/start') {
-            const { entry } = await manager.start({ ownerNumber: number(body.ownerNumber) });
+            const ownerNumber = number(body.ownerNumber);
+            const method = body.method === undefined ? 'phone' : body.method;
+            if (method !== 'phone' && method !== 'qr') {
+                const error = new Error('Invalid method');
+                error.code = 'VALIDATION_ERROR';
+                throw error;
+            }
+            const { entry } = await manager.start({ ownerNumber, method });
             return { status: 200, body: { ok: true, session: publicSession(entry) } };
         }
         if (req.method === 'POST' && url.pathname === '/api/subbots/stop') {
