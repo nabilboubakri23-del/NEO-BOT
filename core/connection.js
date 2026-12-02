@@ -26,6 +26,9 @@ const log = child('connection');
 
 const REASONS = Object.fromEntries(Object.entries(DisconnectReason).map(([k, v]) => [v, k]));
 
+export const shouldRetryAuthHandshake = ({ wasAuthenticating, registered, handshakeReceived }) =>
+    Boolean(wasAuthenticating && !registered && !handshakeReceived);
+
 /**
  * Connection Manager.
  * Owns the single WhatsApp socket and its lifecycle.
@@ -44,6 +47,7 @@ class ConnectionManager extends EventEmitter {
         this.state = 'idle'; // idle | connecting | open | reconnecting | closed | stopped
         this.authChoice = null;
         this.pairingRequested = false;
+        this.authHandshakeReceived = false;
         this.attempts = 0;
         this.reconnectTimer = null;
         this.starting = false;
@@ -91,6 +95,7 @@ class ConnectionManager extends EventEmitter {
         this.starting = true;
         this.state = this.attempts ? 'reconnecting' : 'connecting';
         this.pairingRequested = false;
+        this.authHandshakeReceived = false;
 
         try {
             const { state, saveCreds } = await sessionManager.loadAuthState();
@@ -166,6 +171,8 @@ class ConnectionManager extends EventEmitter {
                 this.emit('auth-required');
                 return;
             }
+            this.authHandshakeReceived = true;
+            this.emit('auth-handshake', { method: choice.method });
             if (choice.method === 'qr') {
                 await handleQr(qr);
             } else if (choice.method === 'phone' && !this.pairingRequested && !sock.authState.creds.registered) {
@@ -213,6 +220,7 @@ class ConnectionManager extends EventEmitter {
         const reason = REASONS[code] || 'unknown';
         const registered = Boolean(this.sock?.authState?.creds?.registered || this.sock?.authState?.creds?.account);
         const wasAuthenticating = Boolean(this.authChoice);
+        const handshakeReceived = this.authHandshakeReceived;
         this.#teardown();
 
         if (this.stopping) {
@@ -221,7 +229,9 @@ class ConnectionManager extends EventEmitter {
             return;
         }
 
-        log.warn({ code, reason }, 'Connection closed.');
+        const disconnectStatus = Number.isInteger(code) ? code : null;
+        log.warn({ disconnectStatus, reason }, 'Connection closed.');
+        this.emit('transport-close', { disconnectStatus, reason, wasAuthenticating, handshakeReceived });
 
         switch (code) {
             case DisconnectReason.restartRequired:
@@ -269,6 +279,11 @@ class ConnectionManager extends EventEmitter {
 
             default:
                 break;
+        }
+
+        if (shouldRetryAuthHandshake({ wasAuthenticating, registered, handshakeReceived })) {
+            log.warn({ disconnectStatus, reason, attempt: this.attempts }, 'WhatsApp disconnected before the pairing handshake; retrying without clearing the session.');
+            return this.#scheduleReconnect();
         }
 
         if (wasAuthenticating && !registered) {

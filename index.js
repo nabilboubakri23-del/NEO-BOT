@@ -36,6 +36,8 @@ const sendWorkerMessage = (message) => {
     }
 };
 
+const sendWorkerStage = (stage, details = {}) => sendWorkerMessage({ type: 'worker-stage', stage, ...details });
+
 const closeSubBotWorker = (reason, { logout = false, exitCode = 0 } = {}) => {
     if (!isSubBotWorker) return Promise.resolve();
     if (workerShutdown) return workerShutdown;
@@ -64,12 +66,16 @@ const closeSubBotWorker = (reason, { logout = false, exitCode = 0 } = {}) => {
 
 if (isSubBotWorker) {
     authentication.on('status', (status) => {
-        if (status.state === 'pairing_code' && status.pairingCode) {
+        if (status.state === 'waiting_qr') {
+            sendWorkerStage('waiting-for-handshake');
+        } else if (status.state === 'pairing_code' && status.pairingCode) {
             sendWorkerMessage({ type: 'pairing-code', code: status.pairingCode });
         } else if (status.state === 'error') {
             sendWorkerMessage({ type: 'auth-error' });
         }
     });
+    connectionManager.on('auth-handshake', ({ method }) => sendWorkerStage('handshake-received', { method }));
+    connectionManager.on('transport-close', ({ disconnectStatus, reason }) => sendWorkerStage('connection-closed', { disconnectStatus, reason }));
     process.on('message', (message) => {
         if (message?.type === 'shutdown') closeSubBotWorker(message.reason || 'requested', { logout: true }).catch(() => {});
         if (message?.type === 'suspend') closeSubBotWorker('host-shutdown').catch(() => {});
@@ -87,13 +93,16 @@ if (isSubBotWorker) {
 
 /** Chooses an auth method (when needed) and starts the connection. */
 const authenticateAndConnect = async ({ allowEnv = true } = {}) => {
-    if (await sessionManager.hasValidSession()) {
+    const hasSession = await sessionManager.hasValidSession();
+    if (isSubBotWorker) sendWorkerStage(hasSession ? 'saved-session-found' : 'fresh-session');
+    if (hasSession) {
         log.info('Saved session found. Restoring authentication.');
         return connectionManager.start(null);
     }
     log.info('No valid session found.');
     await sessionManager.deleteSession(); // clear partial/unfinished links
     const choice = await authentication.chooseMethod({ allowEnv });
+    if (isSubBotWorker) sendWorkerStage('auth-method-selected', { method: choice.method });
     return connectionManager.start(choice);
 };
 
@@ -111,6 +120,7 @@ const fatal = async (message, error) => {
 
 const main = async () => {
     log.info({ version: config.bot.version }, `Starting ${config.bot.name}...`);
+    if (isSubBotWorker) sendWorkerStage('boot');
 
     if (process.argv.includes('--reset-session')) {
         assertEncryptionReady();
@@ -130,6 +140,7 @@ const main = async () => {
     }
     loadOwners();
     await docStore.init();
+    if (isSubBotWorker) sendWorkerStage('database-ready');
     if (!isSubBotWorker) await subBotManager.init();
     await initOwners(); // owners live in the database: survive redeploys
     if (!isSubBotWorker) await applySavedChanges().catch((error) => log.error(`Saved code changes not applied: ${describeError(error)}`)); // child bots never apply shared code changes
@@ -137,6 +148,7 @@ const main = async () => {
     installModerationGuard(); // before plugins, so removed messages never reach plugin hooks
     pluginManager.attach(commandHandler);
     await pluginManager.load(); // also (re)loads commands, merging plugin commands in
+    if (isSubBotWorker) sendWorkerStage('plugins-ready');
     setUnlinkHandler(() => connectionManager.unlink());
     if (!isSubBotWorker) startSetupServer();
     if (!isSubBotWorker) startKeepAlive();

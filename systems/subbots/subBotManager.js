@@ -14,6 +14,10 @@ const MAX_RUNTIME_MS = 4 * 60 * 60 * 1000;
 const AUTH_TIMEOUT_MS = 10 * 60 * 1000;
 const GRACEFUL_STOP_MS = 6000;
 const VALID_PHONE = /^\d{7,15}$/;
+const WORKER_STAGES = new Set([
+    'boot', 'database-ready', 'plugins-ready', 'fresh-session', 'saved-session-found',
+    'auth-method-selected', 'waiting-for-handshake', 'handshake-received', 'connection-closed'
+]);
 
 export const subBotOwnerKey = (phone) => crypto.createHash('sha256').update(String(phone)).digest('hex').slice(0, 24);
 export const subBotPaths = (rootDir, ownerKey) => {
@@ -240,6 +244,15 @@ class SubBotManager {
         const entry = this.registry.entries[key];
         if (!entry) return;
         switch (message.type) {
+            case 'worker-stage': {
+                if (!WORKER_STAGES.has(message.stage)) return;
+                const details = { ownerKey: key, stage: message.stage };
+                if (message.method === 'phone' || message.method === 'qr') details.method = message.method;
+                if (Number.isInteger(message.disconnectStatus)) details.disconnectStatus = message.disconnectStatus;
+                if (typeof message.reason === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(message.reason)) details.reason = message.reason;
+                log.info(details, 'Sub-bot worker lifecycle stage.');
+                break;
+            }
             case 'pairing-code': {
                 if (entry.state === 'connected') return;
                 entry.state = 'pairing';
