@@ -104,3 +104,91 @@ test('send layer: card applied, quoted dropped, edit untouched, order kept', asy
     assert.equal(c.options.quoted, raw);
     fq.setFakeQ(false);
 });
+
+// ---- automatic messages and relayed (menu / button / carousel / sound sticker) messages ----
+const GROUP = '120363000000000000@g.us';
+
+test('automatic notice: card is built from the mentioned user, never a raw number', async () => {
+    card._clearCache();
+    const sock = { profilePictureUrl: async () => { throw new Error('none'); } };
+    const c = await card.buildAutoCard(sock, GROUP, { text: '@142421870510139 reached Stone III', mentions: ['142421870510139@lid'] });
+    assert.match(c.caption, /^@User\nAutomatic notification \| Group chat/);
+    assert.doesNotMatch(c.caption, /142421870510139/);
+    assert.doesNotMatch(c.caption, /\p{Extended_Pictographic}/u);
+    const neutral = await card.buildAutoCard(sock, GROUP, { text: 'hello' });
+    assert.match(neutral.caption, /Automatic notification \| Group chat/);
+    assert.equal(neutral.caption.includes('@'), false);
+    const dm = await card.buildAutoCard(sock, '212600000000@s.whatsapp.net', { text: 'hi' });
+    assert.match(dm.caption, /Private chat/);
+});
+
+test('send layer: automatic text gets the card, nothing leaks the notice text, mentions untouched', async () => {
+    const sent = [];
+    const sock = { sendMessage: async (jid, content, options) => { sent.push({ jid, content, options }); return {}; }, profilePictureUrl: async () => { throw new Error('none'); } };
+    applySendGovernor(sock, { run: (jid, content, fn) => fn() });
+    fq.setFakeQ(true);
+    await sock.sendMessage(GROUP, { text: '@142421870510139 reached Stone III', mentions: ['142421870510139@lid'] });
+    const ctx = sent[0].content.contextInfo;
+    assert.equal(ctx.participant, '0@s.whatsapp.net');
+    assert.doesNotMatch(JSON.stringify(ctx.quotedMessage), /142421870510139|reached/);
+    assert.deepEqual(sent[0].content.mentions, ['142421870510139@lid']);
+    assert.equal(ctx.mentionedJid, undefined);
+    // newsletters and status are left alone
+    await sock.sendMessage('123@newsletter', { text: 'post' });
+    assert.equal(sent[1].content.contextInfo, undefined);
+    await sock.sendMessage(GROUP, { react: { text: 'x', key: {} } });
+    assert.equal(sent[2].content.contextInfo, undefined);
+    fq.setFakeQ(false);
+});
+
+test('relay layer: buttons/menu/carousel/sound sticker get the card, other relays are untouched', async () => {
+    const relayed = [];
+    const sock = { sendMessage: async () => ({}), relayMessage: async (jid, msg, opts) => { relayed.push({ jid, msg, opts }); return 'id'; }, profilePictureUrl: async () => { throw new Error('none'); } };
+    applySendGovernor(sock, { run: (jid, content, fn) => fn() });
+    const buttons = () => ({ viewOnceMessage: { message: { messageContextInfo: { deviceListMetadata: {} }, interactiveMessage: {
+        body: { text: 'Tap a button' }, nativeFlowMessage: { buttons: [{ name: 'quick_reply', buttonParamsJson: '{"id":"a"}' }] },
+        contextInfo: { stanzaId: 'REAL', participant: '212611111111@s.whatsapp.net', quotedMessage: { conversation: '.menu' }, isForwarded: true } } } } });
+
+    // FakeQ off: exactly as before
+    const off = buttons();
+    await sock.relayMessage(GROUP, off, { messageId: 'M0' });
+    assert.equal(relayed[0].msg.viewOnceMessage.message.interactiveMessage.contextInfo.stanzaId, 'REAL');
+
+    fq.setFakeQ(true);
+    await sock.relayMessage(GROUP, buttons(), { messageId: 'M1', additionalNodes: ['n'] });
+    const i = relayed[1].msg.viewOnceMessage.message.interactiveMessage;
+    assert.equal(i.contextInfo.participant, '0@s.whatsapp.net');
+    assert.notEqual(i.contextInfo.stanzaId, 'REAL');
+    assert.doesNotMatch(JSON.stringify(i.contextInfo.quotedMessage), /\.menu/);
+    assert.equal(i.contextInfo.isForwarded, true);              // forward header kept
+    assert.equal(i.nativeFlowMessage.buttons.length, 1);         // buttons untouched
+    assert.equal(relayed[1].opts.messageId, 'M1');
+    assert.deepEqual(relayed[1].opts.additionalNodes, ['n']);
+
+    // automatic menu with no quote at all
+    const auto = { interactiveMessage: { body: { text: 'x' }, nativeFlowMessage: { buttons: [] } } };
+    await sock.relayMessage(GROUP, auto, {});
+    assert.ok(relayed[2].msg.interactiveMessage.contextInfo.quotedMessage);
+
+    // sound sticker that quotes a command
+    const sticker = { stickerMessage: { url: 'u', contextInfo: { stanzaId: 'R', participant: '1@s.whatsapp.net', quotedMessage: { conversation: '.ss' } } } };
+    await sock.relayMessage('212600000000@s.whatsapp.net', sticker, {});
+    assert.equal(relayed[3].msg.stickerMessage.contextInfo.participant, '0@s.whatsapp.net');
+
+    // must stay untouched: stamps, reactions, protocol edits/theme, keep-in-chat, plain placeholder
+    const untouched = [
+        { stickerMessage: { url: 'u' }, messageContextInfo: { messageAssociation: { associationType: 1 } } },
+        { reactionMessage: { text: 'x' } },
+        { protocolMessage: { type: 14, editedMessage: { extendedTextMessage: { text: 'e' } } } },
+        { keepInChatMessage: { keepType: 1 } },
+        { extendedTextMessage: { text: '', contextInfo: { isGroupStatus: true } } }
+    ];
+    for (const m of untouched) {
+        const before = JSON.stringify(m);
+        await sock.relayMessage(GROUP, m, {});
+        assert.equal(JSON.stringify(m), before);
+    }
+    await sock.relayMessage('123@newsletter', buttons(), {});
+    assert.equal(relayed.at(-1).msg.viewOnceMessage.message.interactiveMessage.contextInfo.stanzaId, 'REAL');
+    fq.setFakeQ(false);
+});

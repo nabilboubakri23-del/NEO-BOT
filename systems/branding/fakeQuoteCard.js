@@ -10,6 +10,7 @@
 // sets `mentionedJid`, so the "@Name" is plain text and never notifies anyone.
 
 import { getContentType, jidNormalizedUser } from 'baileys';
+import config from '../../config/config.js';
 
 const PIC_TTL_MS = 60 * 60 * 1000;
 const PIC_MAX = 200;
@@ -135,7 +136,8 @@ const displayName = async (raw) => {
             /* ignore */
         }
     }
-    return name || numberOf(senderJid(raw)) || 'user';
+    // Never a raw number or LID: an unknown person is shown as "User".
+    return name || 'User';
 };
 
 // ---------- thumbnail ----------
@@ -200,6 +202,56 @@ export const buildCard = async (sock, raw) => {
     } catch {
         return null;
     }
+};
+
+const isGroupJid = (jid) => String(jid || '').endsWith('@g.us');
+const isSkippedJid = (jid) => /@newsletter$|^status@broadcast$/.test(String(jid || ''));
+
+/**
+ * Card for a message the bot sends on its own (no command message to quote): XP notices,
+ * welcome messages, alerts. The person shown is the notification's target: the first mentioned
+ * user, or the other side of a private chat. Without a target the card is a neutral bot card.
+ * Never shows a raw number. Returns { caption, thumb }; never throws.
+ */
+export const buildAutoCard = async (sock, chatJid, content = {}) => {
+    try {
+        const group = isGroupJid(chatJid);
+        const mentioned = Array.isArray(content?.mentions) ? content.mentions.find((j) => typeof j === 'string') : null;
+        const target = mentioned || (!group && !isSkippedJid(chatJid) ? chatJid : null);
+        const where = group ? 'Group chat' : 'Private chat';
+        if (!target) {
+            return { caption: `${config.bot.name}\nAutomatic notification | ${where}`, thumb: await defaultThumb() };
+        }
+        const raw = { key: { remoteJid: group ? chatJid : target, participant: group ? target : undefined }, message: {} };
+        const [name, rank, pic] = await Promise.all([displayName(raw), rankLabel(raw), profileThumb(sock, target)]);
+        const lines = [`@${name}`, `Automatic notification | ${where}`];
+        if (rank) lines.push(`Rank: ${rank}`);
+        return { caption: lines.join('\n'), thumb: pic || (await defaultThumb()) };
+    } catch {
+        return null;
+    }
+};
+
+/**
+ * Card for a relayed message (menus, buttons, carousels, sound stickers). When it was built with a
+ * `quoted` option its contextInfo still holds the command message: the card is made from that.
+ * Otherwise it is an automatic card.
+ */
+export const buildRelayCard = async (sock, chatJid, ctx) => {
+    try {
+        if (ctx?.stanzaId && ctx.quotedMessage) {
+            const group = isGroupJid(chatJid);
+            const raw = {
+                key: { remoteJid: chatJid, id: ctx.stanzaId, fromMe: false, ...(group ? { participant: ctx.participant } : {}) },
+                message: ctx.quotedMessage
+            };
+            const c = await buildCard(sock, raw);
+            if (c) return c;
+        }
+    } catch {
+        /* fall through */
+    }
+    return buildAutoCard(sock, chatJid, {});
 };
 
 /** Quoted message proto for a card: a small image preview when there is a thumbnail, else plain text. */
