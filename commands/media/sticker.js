@@ -41,7 +41,7 @@ const MAX_VIDEO_SECONDS = 15;
 export const sticker = {
     name: 'sticker',
     aliases: ['s', 'stiker'],
-    category: 'media',
+    category: 'sticker',
     description: 'Turn an image, GIF or short video into a sticker.',
     usage: '[pack | author]  |  song <name>  |  sound  (send with media or reply to it)',
     examples: ['', 'My Pack | Me', 'song Blinding Lights'],
@@ -66,7 +66,7 @@ export const sticker = {
 export const take = {
     name: 'take',
     aliases: ['wm', 'steal'],
-    category: 'media',
+    category: 'sticker',
     description: 'Re-label a sticker (plain or sound sticker) with your own pack name and author.',
     usage: '<pack> | [author]  (reply to a sticker)',
     examples: ['My Pack | Me'],
