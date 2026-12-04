@@ -290,7 +290,7 @@ async function safeReply(sock, message, chatJid, text) {
 // ============================================================
 export default {
     name: 'fake',
-    aliases: ['fq', 'fakequote', 'fquote', 'fakemsg'],
+    aliases: ['fk', 'fakequote', 'fquote', 'fakemsg'],
     category: 'owner',
     description: 'تزييف سياق الاقتباس مع دعم وسائط وهمية.',
     usage: '<mention|reply|number> <fakeText> | <yourReply> [--type=...] [--dur=seconds]',
