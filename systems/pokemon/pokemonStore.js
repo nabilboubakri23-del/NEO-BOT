@@ -8,6 +8,8 @@
  * - pokemon_obtained_cards: [string] - globally obtained special cards
  */
 
+import fs from 'fs';
+import path from 'path';
 import docStore from '../database/docStore.js';
 import { personKey, samePerson } from '../../utils/targets.js';
 import {
@@ -325,7 +327,8 @@ export function spawnPokemon(groupId, isMaster = false) {
   return spawn;
 }
 
-export function forceSpawnPokemon(groupId, pokemonName) {
+export async function forceSpawnPokemon(groupId, pokemonName) {
+  await loadPokemonData();
   if (!pokemonListCache) return null;
 
   const pkmn = pokemonListCache.find(p => p.name.toLowerCase() === pokemonName.toLowerCase());
@@ -386,10 +389,7 @@ export function getActiveSpawn(groupId) {
 
 function getObtainedCardsSync() {
   try {
-    // Prefer in-memory docStore if already loaded; sync disk read is best-effort only
-    const fs = globalThis.__neoFs;
-    const path = globalThis.__neoPath;
-    if (!fs || !path) return [];
+    // Sync disk read is best-effort only
     const dataDir = process.env.SUBBOT_WORKER === '1' && process.env.BOT_DATA_DIR
       ? process.env.BOT_DATA_DIR
       : path.join(process.cwd(), 'data');
@@ -687,6 +687,11 @@ export function getPokemonByDexId(dexId) {
 export async function ensurePokemonData() {
   await loadPokemonData();
   return Boolean(pokemonListCache?.length);
+}
+
+/** Boot preload used by index.js. */
+export async function loadPokemon() {
+  await loadPokemonData();
 }
 
 export function isValidPokemon(name) {
