@@ -24,6 +24,7 @@ import { installModerationGuard, loadModeration } from './systems/moderation/ind
 import { loadEconomy } from './systems/economy/economyStore.js';
 import { loadXp } from './systems/xp/xpStore.js';
 import subBotManager from './systems/subbots/subBotManager.js';
+import { attachGroupWatch, loadGroupWatch } from './systems/groupWatch/index.js';
 
 const log = logger.child({ module: 'main' });
 const isSubBotWorker = config.subBot.worker;
@@ -146,7 +147,7 @@ const main = async () => {
     if (!isSubBotWorker) await subBotManager.init();
     await initOwners(); // owners live in the database: survive redeploys
     if (!isSubBotWorker) await applySavedChanges().catch((error) => log.error(`Saved code changes not applied: ${describeError(error)}`)); // child bots never apply shared code changes
-    await Promise.all([loadSettings(), loadUsers(), loadStats(), loadPermissions(), loadModeration(), loadEconomy(), loadXp()]);
+    await Promise.all([loadSettings(), loadUsers(), loadStats(), loadPermissions(), loadModeration(), loadEconomy(), loadXp(), loadGroupWatch()]);
     installModerationGuard(); // before plugins, so removed messages never reach plugin hooks
     pluginManager.attach(commandHandler);
     await pluginManager.load(); // also (re)loads commands, merging plugin commands in
@@ -160,6 +161,7 @@ const main = async () => {
     connectionManager.on('messages', (sock, upsert) => {
         handleUpsert(sock, upsert).catch((error) => log.error(`Upsert failed: ${describeError(error)}`));
     });
+    connectionManager.on('open', (sock) => attachGroupWatch(sock));
 
     let authAttempts = 0;
     connectionManager.on('open', () => {
