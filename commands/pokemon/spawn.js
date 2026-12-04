@@ -3,11 +3,10 @@
  * Ported from Kitsune's commands/pokemon/spawn.js
  */
 
-import { personKey } from '../../utils/targets.js';
 import { isOwner } from '../../systems/owners/ownerStore.js';
 import { pokemonStore } from '../../systems/pokemon/pokemonStore.js';
 import { box } from '../../utils/formatter.js';
-import { OWNER_NAME } from '../../config/config.js';
+import config, { OWNER_NAME } from '../../config/config.js';
 
 export default {
   name: 'spawn',
@@ -48,9 +47,9 @@ export default {
 
     pokemonStore.tickCatchCooldowns(groupId);
 
-    let spawnText = `🌿 *A wild ${spawn.name} appeared by ${OWNER_NAME}'s decree!* 🌿 ૮꒰ ˶• ༝ •˶꒱ა ♡\n\n` +
-      `Type \`.catch ${spawn.name}\` to catch it! 🎀\n\n` +
-      `⏳ _Hurry! It will flee in 2 minutes!_ ⚡ ⋆.˚`;
+    let spawnText = `🌿 *A wild ${spawn.name} appeared by ${OWNER_NAME}'s decree!* 🌿\n\n` +
+      `Type \`${config.bot.prefix}catch ${spawn.name}\` to catch it!\n\n` +
+      `⏳ _Hurry! It will flee in 2 minutes!_`;
 
     if (spawn.rarity === 'easter egg') {
       spawnText = `\n` +
@@ -59,33 +58,25 @@ export default {
         `⠀⠀⠀ ✧･ﾟ: *✧･ﾟ:*  💎  *:･ﾟ✧*:･ﾟ✧\n\n` +
         `ꕥ 𝗘𝗡𝗧𝗜𝗧𝗬 »  *${spawn.name.toUpperCase()}*\n` +
         `ꕥ 𝗥𝗔𝗥𝗜𝗧𝗬 »  🌟 EASTER EGG 🌟\n\n` +
-        `⠀⠀ ✦ ━━━ 𝗘𝗫𝗖𝗟𝗨𝗦𝗜𝗩𝗘 𝗥𝗘𝗟𝗜𝗖 ━━━ ✦\n` +
-        `_"A rare phenomenon outside of space and time has materialized in this dimension."_\n` +
-        `⠀⠀ ✦ ━━━━━━━━━━━━━━━━━━━ ✦\n\n` +
-        `> _Type \`.catch ${spawn.name}\` to claim this divine artifact!_ 🎀\n\n` +
-        `⏳ _Hurry before it vanishes into the void!_ ⚡ ⋆.˚`;
+        `> _Type \`${config.bot.prefix}catch ${spawn.name}\` to claim this divine artifact!_\n\n` +
+        `⏳ _Hurry before it vanishes into the void!_`;
     }
 
-    // Send card image
-    if (spawn.cardImage) {
-      try {
-        const axios = (await import('axios')).default;
-        const { MessageMedia } = await import('../../utils/baileysCompat.js');
-
-        const response = await axios.get(spawn.cardImage, {
-          responseType: 'arraybuffer',
-          timeout: 15000
+    // Send card image via native Baileys (url) with caption; fallback to text
+    try {
+      if (spawn.cardImage) {
+        await sock.sendMessage(groupId, {
+          image: { url: spawn.cardImage },
+          caption: spawnText
         });
-        const base64 = Buffer.from(response.data).toString('base64');
-        const media = new MessageMedia('image/png', base64, 'wild_pokemon.png');
-
-        await sock.sendMessage(groupId, { media });
-      } catch (imgErr) {
-        console.warn(`[Pokemon] Force spawn image failed for ${groupId}:`, imgErr.message);
+      } else {
+        await message.reply(spawnText);
       }
+    } catch (imgErr) {
+      console.warn(`[Pokemon] Force spawn image failed for ${groupId}:`, imgErr.message);
+      await message.reply(spawnText);
     }
 
-    await message.reply(spawnText);
     pokemonStore.markSpawnSent(groupId);
   }
 };
