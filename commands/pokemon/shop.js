@@ -16,14 +16,12 @@ function resolveItemKey(itemName, catalog) {
   const q = itemName.toLowerCase().trim();
   if (!q) return null;
 
-  // Exact id / display / alias
   for (const [id, details] of Object.entries(catalog)) {
     if (id === q) return id;
     if (details.displayName?.toLowerCase() === q) return id;
     if ((details.aliases || []).some((a) => String(a).toLowerCase() === q)) return id;
   }
 
-  // Partial: id or display contains query / query contains id
   for (const [id, details] of Object.entries(catalog)) {
     const dn = (details.displayName || '').toLowerCase();
     if (id.includes(q) || q.includes(id) || dn.includes(q)) return id;
@@ -41,7 +39,6 @@ export default {
   category: 'games',
   description: 'PokéMart. Usage: .shop | .shop buy <item> [qty] | .shop help',
   usage: '[buy <item> [qty]|help]',
-  scope: 'both',
   async execute(sock, message, args, ctx) {
     const who = senderOf(message);
     ensureAccount(who, message.pushName);
@@ -127,7 +124,6 @@ export default {
       ]));
     }
 
-    // Default: catalog
     const market = getMarketCatalog();
     const omega = getOmegaMarketCatalog();
 

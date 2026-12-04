@@ -57,7 +57,6 @@ export default {
   category: 'games',
   description: 'Wish on the Radiant Banner. Usage: .wish [1-10] | .wish info',
   usage: '[1-10]|info',
-  scope: 'both',
   async execute(sock, message, args, ctx) {
     try {
       await ensurePokemonData();

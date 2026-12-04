@@ -1,67 +1,58 @@
 /**
- * Omega — high-tier prestige path
+ * Omega prestige command
  */
 import { personKey, senderOf } from '../../utils/targets.js';
-import { ensureAccount } from '../../systems/economy/economyStore.js';
+import { ensureAccount, getAccount } from '../../systems/economy/economyStore.js';
 import { checkOmegaEligibility, performOmega } from '../../systems/pokemon/progression.js';
-import { box } from '../../utils/formatter.js';
+import { box, usage } from '../../utils/formatter.js';
 
 export default {
   name: 'omega',
-  aliases: ['pokeomega'],
+  aliases: ['omegaprestige'],
   category: 'games',
-  description: 'Omega ascension for elite trainers. Usage: .omega [confirm]',
+  description: 'Check or perform Omega prestige. Usage: .omega | .omega confirm',
   usage: '[confirm]',
-  scope: 'both',
   async execute(sock, message, args, ctx) {
     const who = senderOf(message);
     ensureAccount(who, message.pushName);
     const userKey = personKey(who);
-    const name = message.pushName || 'Trainer';
+    const sub = (args[0] || '').toLowerCase();
 
-    const eligibility = await checkOmegaEligibility(userKey);
-    const reqs = eligibility.requirements || {};
+    const check = await checkOmegaEligibility(userKey);
+    const reqs = check.requirements || {};
 
-    if (!eligibility.eligible) {
-      const detail = {
-        insufficient_prestige: `⭐ Prestige: *${eligibility.have}/${reqs.minPrestige || '?'}*`,
-        insufficient_dex: `📖 Pokémon: *${eligibility.have}/${reqs.minDex || '?'}*`,
-        insufficient_coins: `💰 Coins: *${(eligibility.have || 0).toLocaleString()}/${(reqs.minCoins || 0).toLocaleString()}*`
-      }[eligibility.reason] || eligibility.reason;
-
-      return message.reply(box('OMEGA — NOT ELIGIBLE', [
-        `👤 ${name}`,
-        detail,
-        '',
-        '📋 Typical requirements:',
-        `• Prestige ${reqs.minPrestige ?? 5}+`,
-        `• ${reqs.minDex ?? 500}+ Pokémon`,
-        `• ${(reqs.minCoins ?? 2000000).toLocaleString()} coins`
+    if (sub === 'confirm' || sub === 'do') {
+      if (!check.eligible) {
+        return message.reply(box('Omega Locked', [
+          `❌ Not eligible: ${check.reason || 'requirements not met'}`,
+          `Need Prestige ≥ ${reqs.minPrestige}, coins ≥ ${(reqs.minCoins || 0).toLocaleString()}`
+        ]));
+      }
+      const result = await performOmega(userKey);
+      if (!result.success) {
+        return message.reply(box('Omega Failed', [`❌ ${result.reason}`]));
+      }
+      return message.reply(box('OMEGA!', [
+        `🌌 Omega level: *${result.omegaLevel}*`,
+        `_Your legend continues..._`
       ]));
     }
 
-    if ((args[0] || '').toLowerCase() !== 'confirm') {
-      const next = (eligibility.wallet?.omegaLevel || 0) + 1;
-      return message.reply(box('OMEGA — CONFIRM', [
-        `👤 ${name}`,
-        `Next Omega level: *${next}*`,
-        `Cost: *${(reqs.minCoins || 0).toLocaleString()}* coins`,
-        '',
-        `Type \`${ctx.prefix}omega confirm\` to ascend.`
-      ]));
-    }
-
-    const result = await performOmega(userKey);
-    if (!result.success) {
-      return message.reply(box('Omega Failed', [`❌ ${result.reason}`]));
-    }
-
-    await message.reply(box('OMEGA COMPLETE', [
-      '🌌 *Omega ascension!*',
-      `👤 ${name}`,
-      `⭐ Omega: *${result.newOmega}*`,
-      `🔓 Level cap: *${result.newLevelCap}*`,
-      `💰 Spent: ${(result.coinsDeducted || 0).toLocaleString()}`
-    ]));
+    const wallet = getAccount(who) || {};
+    const lines = [
+      `🌌 *Current Omega:* ${wallet.omegaLevel || 0}`,
+      `⭐ Prestige: ${wallet.prestigeLevel || 0}`,
+      '',
+      '*Requirements:*',
+      `• Prestige ≥ ${reqs.minPrestige ?? '?'}`,
+      `• Coins ≥ ${(reqs.minCoins || 0).toLocaleString()}`,
+      `• Leveled Pokémon ≥ ${reqs.minLeveledPokemon ?? '?'}`,
+      `• Total Pokémon ≥ ${reqs.minTotalPokemon ?? '?'}`,
+      '',
+      check.eligible
+        ? `✅ Eligible! Run \`${ctx.prefix}omega confirm\``
+        : `❌ Not yet: ${check.reason || 'keep training'}`
+    ];
+    await message.reply(box('OMEGA STATUS', lines));
   }
 };

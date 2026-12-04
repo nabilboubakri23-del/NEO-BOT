@@ -11,7 +11,6 @@ export default {
   aliases: ['inv', 'bag', 'items'],
   category: 'games',
   description: 'View your Pokémon inventory (balls, crystals, items).',
-  scope: 'both',
   async execute(sock, message, args, ctx) {
     const who = senderOf(message);
     ensureAccount(who, message.pushName);
