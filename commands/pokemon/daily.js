@@ -1,13 +1,14 @@
 /**
- * Daily reward - coins + pokeballs
+ * Daily Pokémon reward - coins + pokeballs
+ * Name is pokedaily (not daily) to avoid clash with economy .daily
  */
 import { personKey, senderOf } from '../../utils/targets.js';
 import { claimDaily, ensureAccount } from '../../systems/economy/economyStore.js';
 import { box } from '../../utils/formatter.js';
 
 export default {
-  name: 'daily',
-  aliases: ['pokedaily'],
+  name: 'pokedaily',
+  aliases: ['pdaily', 'pday'],
   category: 'games',
   description: 'Claim your daily Pokémon reward (coins + Poké Balls).',
   async execute(sock, message, args, ctx) {

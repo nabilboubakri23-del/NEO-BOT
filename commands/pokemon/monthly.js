@@ -1,13 +1,14 @@
 /**
- * Monthly reward
+ * Monthly Pokémon reward
+ * Name is pokemonthly (not monthly) — economy .daily owns alias "monthly"
  */
 import { personKey, senderOf } from '../../utils/targets.js';
 import { claimMonthly, ensureAccount } from '../../systems/economy/economyStore.js';
 import { box } from '../../utils/formatter.js';
 
 export default {
-  name: 'monthly',
-  aliases: ['pokemonthly'],
+  name: 'pokemonthly',
+  aliases: ['pmonthly', 'pmonth'],
   category: 'games',
   description: 'Claim your monthly Pokémon reward.',
   async execute(sock, message, args, ctx) {

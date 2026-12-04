@@ -1,5 +1,6 @@
 /**
- * Trainer profile
+ * Trainer profile (Pokémon)
+ * Name is pokeprofile (not profile) to avoid clash with economy .profile
  */
 import { personKey, senderOf } from '../../utils/targets.js';
 import { ensureAccount, getAccount, getInventory, getLevelCap } from '../../systems/economy/economyStore.js';
@@ -7,10 +8,10 @@ import { pokemonStore } from '../../systems/pokemon/pokemonStore.js';
 import { box } from '../../utils/formatter.js';
 
 export default {
-  name: 'profile',
-  aliases: ['trainer', 'pokeprofile'],
+  name: 'pokeprofile',
+  aliases: ['trainer', 'tprofile'],
   category: 'games',
-  description: 'View your trainer profile.',
+  description: 'View your Pokémon trainer profile.',
   async execute(sock, message, args, ctx) {
     const who = senderOf(message);
     ensureAccount(who, message.pushName);
