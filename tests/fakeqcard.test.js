@@ -52,7 +52,8 @@ test('card is private/group aware, has no emoji and no @ inside the name', async
 test('quoted message never carries mentions', () => {
     const q = card.cardQuotedMessage({ caption: '@Sara\nText message | Private chat', thumb: JPEG });
     assert.equal(JSON.stringify(q).includes('mentionedJid'), false);
-    assert.equal(q.imageMessage.jpegThumbnail, JPEG);
+    assert.equal(q.imageMessage, undefined);
+    assert.equal(q.conversation, '@Sara\nText message | Private chat');
     assert.deepEqual(card.cardQuotedMessage({ caption: 'x', thumb: null }), { conversation: 'x' });
     assert.equal(card.cardQuotedMessage(null), null);
 });
@@ -62,7 +63,7 @@ test('applyFakeQ uses the card, covers media replies, keeps edit/delete/react', 
     const c = { caption: '@A', thumb: JPEG };
     const out = fq.applyFakeQ({ text: 'x' }, 'x', c);
     assert.equal(out.contextInfo.participant, '0@s.whatsapp.net');
-    assert.ok(out.contextInfo.quotedMessage.imageMessage);
+    assert.equal(out.contextInfo.quotedMessage.conversation, '@A');
     assert.equal(out.contextInfo.mentionedJid, undefined);
     const img = fq.applyFakeQ({ image: Buffer.from('x'), caption: 'c' }, 'c', c);
     assert.ok(img.contextInfo.quotedMessage);

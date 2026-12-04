@@ -49,9 +49,10 @@ test('failure falls back to the original buffer', () => {
     assert.equal(prepareThumb(null), null);
 });
 
-test('card proto carries the real thumbnail size', () => {
+test('card proto is plain text, never a picture', () => {
     const t = prepareThumb(makeJpeg(640, 640));
-    const q = cardQuotedMessage({ caption: 'x', thumb: t });
+    assert.deepEqual(cardQuotedMessage({ caption: 'x', thumb: t }), { conversation: 'x' });
+});
     assert.equal(q.imageMessage.mimetype, 'image/jpeg');
     assert.equal(q.imageMessage.width, jpegSize(t)[0]);
     assert.equal(q.imageMessage.height, jpegSize(t)[1]);

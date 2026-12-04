@@ -1,8 +1,7 @@
 // systems/branding/fakeQuoteCard.js
 // Builds the short "info card" shown inside the FakeQ verified quote.
 //
-// The card is a quoted image message: a tiny thumbnail (sender's profile picture, or one of the
-// bot's own thumbs when there is none) plus a 3 line caption:
+// The card is a quoted text message (no picture) with a 3 line caption:
 //     @Name
 //     <message type> | <private or group chat>
 //     Rank: <rank>
@@ -11,29 +10,8 @@
 
 import { getContentType, jidNormalizedUser } from 'baileys';
 import config from '../../config/config.js';
-import { prepareThumb, jpegSize } from './thumbPrep.js';
 
-const PIC_TTL_MS = 60 * 60 * 1000;
-const PIC_MAX = 200;
-const PIC_MAX_BYTES = 600 * 1024; // the full-size profile picture is ~640 px
-const PIC_TIMEOUT_MS = 2000;
 const NAME_MAX = 24;
-
-const picCache = new Map(); // jid -> { buf: Buffer|null, at }
-
-const isJpeg = (buf) => Buffer.isBuffer(buf) && buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8;
-
-// Sharp square thumbnail; the original if processing fails.
-const prepCache = new WeakMap(); // source buffer -> prepared result (default thumbs are reused)
-const prep = (buf) => {
-    if (!buf) return buf;
-    let out = prepCache.get(buf);
-    if (!out) {
-        out = prepareThumb(buf);
-        prepCache.set(buf, out);
-    }
-    return out;
-};
 
 // ---------- incoming message type ----------
 const TYPE_LABELS = {
@@ -153,61 +131,7 @@ const displayName = async (raw) => {
     return name || 'User';
 };
 
-// ---------- thumbnail ----------
-// One picture variant ('image' = full size, 'preview' = 96 px) as a JPEG buffer, or null.
-const fetchVariant = async (sock, jid, variant) => {
-    try {
-        const url = await Promise.race([
-            sock.profilePictureUrl(jid, variant),
-            new Promise((_, reject) => setTimeout(() => reject(new Error('pp_timeout')), PIC_TIMEOUT_MS).unref?.())
-        ]);
-        if (!url) return null;
-        const res = await fetch(url, { signal: AbortSignal.timeout(PIC_TIMEOUT_MS) });
-        if (!res.ok) return null;
-        const buf = Buffer.from(await res.arrayBuffer());
-        return buf.length && buf.length <= PIC_MAX_BYTES && isJpeg(buf) ? buf : null;
-    } catch {
-        return null;
-    }
-};
-
-// Both variants are requested at once (total wait stays about 2 s); the full-size one gives a much
-// sharper result, the 96 px preview is the fallback.
-const fetchPicture = async (sock, jid) => {
-    const [full, small] = await Promise.all([fetchVariant(sock, jid, 'image'), fetchVariant(sock, jid, 'preview')]);
-    const src = full || small;
-    return src ? prep(src) : null;
-};
-
-const profileThumb = async (sock, jid) => {
-    if (!jid || typeof sock?.profilePictureUrl !== 'function') return null;
-    const id = jidNormalizedUser(jid);
-    const hit = picCache.get(id);
-    if (hit && Date.now() - hit.at < PIC_TTL_MS) return hit.buf;
-    let buf = null;
-    try {
-        buf = await fetchPicture(sock, id);
-    } catch {
-        buf = null; // no picture, hidden by privacy, or slow: use the default image
-    }
-    if (picCache.size >= PIC_MAX) picCache.delete(picCache.keys().next().value);
-    picCache.set(id, { buf, at: Date.now() });
-    return buf;
-};
-
-const defaultThumb = async () => {
-    try {
-        const { randomThumb } = await import('./thumbnailCard.js');
-        for (let i = 0; i < 6; i++) {
-            const buf = randomThumb();
-            if (isJpeg(buf)) return prep(buf);
-        }
-    } catch {
-        /* ignore */
-    }
-    return null;
-};
-
+// The card carries no picture: just the caption, as a plain quoted text.
 /**
  * Card for a command message. `raw` is the incoming WhatsApp message (the `quoted` option of the send).
  * Returns { caption, thumb } or null when nothing sensible can be built. Never throws.
@@ -216,15 +140,10 @@ export const buildCard = async (sock, raw) => {
     try {
         if (!raw?.key || !raw.message) return null;
         const isGroup = String(raw.key.remoteJid || '').endsWith('@g.us');
-        const [name, rank, pic] = await Promise.all([
-            displayName(raw),
-            rankLabel(raw),
-            profileThumb(sock, senderJid(raw))
-        ]);
-        const thumb = pic || (await defaultThumb());
+        const [name, rank] = await Promise.all([displayName(raw), rankLabel(raw)]);
         const lines = [`@${name}`, `${describeMessage(raw.message)} | ${isGroup ? 'Group chat' : 'Private chat'}`];
         if (rank) lines.push(`Rank: ${rank}`);
-        return { caption: lines.join('\n'), thumb };
+        return { caption: lines.join('\n'), thumb: null };
     } catch {
         return null;
     }
@@ -246,13 +165,13 @@ export const buildAutoCard = async (sock, chatJid, content = {}) => {
         const target = mentioned || (!group && !isSkippedJid(chatJid) ? chatJid : null);
         const where = group ? 'Group chat' : 'Private chat';
         if (!target) {
-            return { caption: `${config.bot.name}\nAutomatic notification | ${where}`, thumb: await defaultThumb() };
+            return { caption: `${config.bot.name}\nAutomatic notification | ${where}`, thumb: null };
         }
         const raw = { key: { remoteJid: group ? chatJid : target, participant: group ? target : undefined }, message: {} };
-        const [name, rank, pic] = await Promise.all([displayName(raw), rankLabel(raw), profileThumb(sock, target)]);
+        const [name, rank] = await Promise.all([displayName(raw), rankLabel(raw)]);
         const lines = [`@${name}`, `Automatic notification | ${where}`];
         if (rank) lines.push(`Rank: ${rank}`);
-        return { caption: lines.join('\n'), thumb: pic || (await defaultThumb()) };
+        return { caption: lines.join('\n'), thumb: null };
     } catch {
         return null;
     }
@@ -280,22 +199,10 @@ export const buildRelayCard = async (sock, chatJid, ctx) => {
     return buildAutoCard(sock, chatJid, {});
 };
 
-/** Quoted message proto for a card: a small image preview when there is a thumbnail, else plain text. */
+/** Quoted message proto for a card: plain text (no picture). */
 export const cardQuotedMessage = (card) => {
     if (!card) return null;
-    if (card.thumb) {
-        const size = jpegSize(card.thumb) || [96, 96];
-        return {
-            imageMessage: {
-                mimetype: 'image/jpeg',
-                caption: card.caption,
-                jpegThumbnail: card.thumb,
-                width: size[0],
-                height: size[1]
-            }
-        };
-    }
     return { conversation: card.caption };
 };
 
-export const _clearCache = () => picCache.clear();
+export const _clearCache = () => {};
