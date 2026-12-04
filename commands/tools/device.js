@@ -223,7 +223,7 @@ export default {
     category: 'tools',
     description: 'كشف نوع جهاز الطرف الآخر + نوع رسالته.',
     usage: '[@mention | number | lid | (reply)]',
-    permission: 'all',
+    permission: 'owner',
 
     async execute(sock, message, args) {
         const chatJid = getChatJid(message);
