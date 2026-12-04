@@ -18,6 +18,7 @@ let doc = null;
 
 export const loadEconomy = async () => {
     doc = await docStore.open(NAME, () => ({}));
+    await loadMarketItems();
     return doc;
 };
 
@@ -163,11 +164,11 @@ const MARKET_ITEMS = {};
 const OMEGA_MARKET_ITEMS = {};
 
 // Load market items from data files
-async function loadMarketItems() {
+export async function loadMarketItems() {
   if (Object.keys(MARKET_ITEMS).length > 0) return;
 
   try {
-    const { default: itemsList } = await import('../../data/pokemon_items.json');
+    const { default: itemsList } = await import('../../data/pokemon_items.json', { with: { type: 'json' } });
     for (const item of itemsList) {
       MARKET_ITEMS[item.id] = {
         displayName: item.displayName,
@@ -185,7 +186,7 @@ async function loadMarketItems() {
   }
 
   try {
-    const { default: omegaItemsList } = await import('../../data/pokemon_omega_items.json');
+    const { default: omegaItemsList } = await import('../../data/pokemon_omega_items.json', { with: { type: 'json' } });
     for (const item of omegaItemsList) {
       OMEGA_MARKET_ITEMS[item.id] = {
         id: item.id,
@@ -376,14 +377,11 @@ export async function buyItem(userKey, itemKey, qty = 1) {
 }
 
 export async function useLevelOrb(userKey, pokemonName) {
-  // This will be implemented in pokemonStore with the actual Pokemon entry
-  // For now, just consume the item
   const wallet = await getWallet(userKey);
   const orbItem = wallet.inventory.find(i => i.itemName === 'Level Orb');
   if (!orbItem || orbItem.quantity <= 0) {
     return { success: false, reason: 'no_orbs' };
   }
-  // Actual level up logic is in pokemonStore
   return { success: true, consume: true };
 }
 
@@ -393,6 +391,15 @@ export function getMarketCatalog() {
 
 export function getOmegaMarketCatalog() {
   return OMEGA_MARKET_ITEMS;
+}
+
+/** Ensure market JSON is loaded (safe to call from commands). */
+export async function ensureMarketReady() {
+  await loadMarketItems();
+  return {
+    market: MARKET_ITEMS,
+    omega: OMEGA_MARKET_ITEMS
+  };
 }
 
 const DAILY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -554,10 +561,10 @@ export function applyPrestigeToAttacks(attacks, prestigeLevel) {
   });
 }
 
-export function getEffectivePrestige(ownerPrestigeLevel, pokemonPrestigeStamp) {
-  const ownerPrestige = ownerPrestigeLevel || 0;
-  const stamp = pokemonPrestigeStamp || 0;
-  return Math.max(ownerPrestige, stamp);
+export function getEffectivePrestige(entry, ownerWallet) {
+  const stamp = entry?.prestigeStamp || 0;
+  const current = ownerWallet?.prestigeLevel || 0;
+  return Math.max(stamp, current);
 }
 
 export function getPrestigeRequirements(currentPrestige) {
@@ -569,16 +576,13 @@ export function getPrestigeRequirements(currentPrestige) {
   };
 }
 
-// These need access to PokemonEntry collection - will be implemented in pokemonStore
 export async function checkPrestigeEligibility(userKey) {
   const wallet = await getWallet(userKey);
   const reqs = getPrestigeRequirements(wallet.prestigeLevel);
-  // Note: actual Pokemon count check requires pokemonStore
   return { eligible: false, reason: 'not_implemented', requirements: reqs };
 }
 
 export async function performPrestige(userKey) {
-  // Implemented in pokemonStore with full logic
   return { success: false, reason: 'not_implemented' };
 }
 
@@ -593,23 +597,20 @@ export function getOmegaRequirements(currentOmega) {
 }
 
 export async function checkOmegaEligibility(userKey) {
-  // Implemented in pokemonStore
   return { eligible: false, reason: 'not_implemented' };
 }
 
 export async function performOmega(userKey) {
-  // Implemented in pokemonStore
   return { success: false, reason: 'not_implemented' };
 }
 
 export function calculateUserLevel(xp) {
-  if (!xp || xp <= 0) return 1;
-  const L = Math.floor((-1 + Math.sqrt(1 + 4 * (2 + xp / 25))) / 2);
-  return Math.max(1, L);
+  return levelForXp(xp || 0);
 }
 
 export function xpForLevel(level) {
-  return 100 + (level - 1) * 50;
+  if (level <= 1) return 0;
+  return 50 * level;
 }
 
 export function totalXPForLevel(level) {
@@ -626,7 +627,6 @@ export async function addUserXP(userKey, amount) {
 
 export async function getUserProfile(userKey) {
   const wallet = await getWallet(userKey);
-  // Pokemon stats need pokemonStore
   return {
     pokecoins: wallet.coins,
     pokeballs: wallet.pokeballs || 0,
