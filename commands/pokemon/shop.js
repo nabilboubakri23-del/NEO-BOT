@@ -22,14 +22,13 @@ function resolveItemKey(itemName, catalog) {
     if ((details.aliases || []).some((a) => String(a).toLowerCase() === q)) return id;
   }
 
+  const matches = [];
   for (const [id, details] of Object.entries(catalog)) {
-    const dn = (details.displayName || '').toLowerCase();
-    if (id.includes(q) || q.includes(id) || dn.includes(q)) return id;
-    if ((details.aliases || []).some((a) => {
-      const al = String(a).toLowerCase();
-      return al.includes(q) || q.includes(al);
-    })) return id;
+    const names = [id, details.displayName, ...(details.aliases || [])]
+      .filter(Boolean).map((value) => String(value).toLowerCase());
+    if (names.some((name) => name.startsWith(q) || q.startsWith(name))) matches.push(id);
   }
+  return matches.length === 1 ? matches[0] : null;
   return null;
 }
 

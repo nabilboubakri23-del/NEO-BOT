@@ -25,14 +25,6 @@ export default {
     const senderKey = personKey(message);
     const senderName = message.pushName || 'Trainer';
 
-    // Check for existing battle in this group
-    if (battleManager.getBattle(groupId)) {
-      return message.reply(box('Battle in Progress', [
-        '⚔️ _There is already an active battle in this group!_',
-        '_Wait for it to finish or use `.fight forfeit` to end it._'
-      ]));
-    }
-
     const subcommand = args[0]?.toLowerCase();
 
     if (subcommand === 'help') {
@@ -45,6 +37,10 @@ export default {
 
     if (subcommand === 'forfeit' || subcommand === 'surrender') {
       return handleForfeit(sock, message, groupId, senderKey, ctx);
+    }
+
+    if (battleManager.getBattle(groupId)) {
+      return message.reply(box('Battle in Progress', ['⚔️ _There is already an active battle in this group!_']));
     }
 
     // Challenge: .fight @user <pokemon>
@@ -94,10 +90,9 @@ export default {
     });
 
     // Auto-expire challenge after 2 minutes
+    const challenge = activeChallenges.get(challengeKey);
     setTimeout(() => {
-      if (activeChallenges.has(challengeKey)) {
-        activeChallenges.delete(challengeKey);
-      }
+      if (activeChallenges.get(challengeKey)?.timestamp === challenge.timestamp) activeChallenges.delete(challengeKey);
     }, 120000);
 
     return message.reply(box('BATTLE CHALLENGE', [
@@ -166,6 +161,9 @@ async function handleAccept(sock, message, args, acceptorKey, acceptorName, ctx)
       '❌ This challenge is not for you!'
     ]));
   }
+  if (battleManager.getBattle(message.chat)) {
+    return message.reply(box('Battle in Progress', ['⚔️ There is already an active battle in this group.']));
+  }
 
   const pokemonName = args.slice(1).join(' ').trim();
   if (!pokemonName) {
@@ -180,10 +178,7 @@ async function handleAccept(sock, message, args, acceptorKey, acceptorName, ctx)
     ]));
   }
 
-  // Remove challenge
-  activeChallenges.delete(challengeKey);
-
-  // Create battle
+  // Create battle only after validating both trainers and their selected Pokemon.
   const fighter1 = {
     userId: challenge.challengerKey,
     name: challenge.challengerPokemon.name,
@@ -210,15 +205,9 @@ async function handleAccept(sock, message, args, acceptorKey, acceptorName, ctx)
 
   const battle = battleManager.createBattle(message.chat, fighter1, fighter2);
 
-  // Send initial battle status
-  const statusText = battleManager.formatBattleStatus(battle);
-  await message.reply(statusText);
-
-  // Request first input and send prompt
-  const promptResult = await battleManager.requestInput(battle, battle.turn);
-  if (promptResult && promptResult.promptText) {
-    await message.reply(promptResult.promptText);
-  }
+  activeChallenges.delete(challengeKey);
+  // Manager owns status, input collection and timeout handling.
+  await battleManager.startBattle(battle);
 }
 
 function calculateMaxHp(pokemon) {

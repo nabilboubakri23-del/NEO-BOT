@@ -103,6 +103,7 @@ export function createBattle(groupId, fighter1, fighter2, isWager = false) {
     round: 1,
     lastAction: null,
     defenceCooldown: { 1: 0, 2: 0 },
+    defending: { 1: false, 2: false },
     moveCooldowns: { 1: {}, 2: {} },
     usedMoves: { 1: null, 2: null },
     isWager,
@@ -162,6 +163,7 @@ export function handleBattleInput(groupId, userId, body) {
   if (!pending) return { handled: false };
   if (pending.expectedUserId !== userId) return { handled: false };
 
+  if (typeof body !== 'string') return { handled: false };
   const lower = body.toLowerCase().trim();
 
   let action = null;
@@ -215,6 +217,14 @@ export async function processBattleTurn(groupId, action) {
 
   let logs = [];
 
+  if (action.type === 'timeout') {
+    const winner = opponent;
+    const loser = currentFighter;
+    deleteBattle(groupId);
+    await sendBattleMessage(groupId, `⏰ *${loser.name}* did not respond in time and forfeited.\n🏆 *${winner.name}* wins!`);
+    return { ended: true, reason: 'timeout', winner, loser, winnerNum: opponentNum };
+  }
+
   if (action.type === 'attack') {
     const moveName = action.moveName;
     if (!moveName) {
@@ -254,6 +264,9 @@ export async function processBattleTurn(groupId, action) {
 
     if (dmgResult.missed) {
       logs.push(`💨 *${currentFighter.name}'s ${move.name} missed!*`);
+    } else if (battle.defending[opponentNum]) {
+      battle.defending[opponentNum] = false;
+      logs.push(`🛡️ *${opponent.name}* blocked *${move.name}* completely!`);
     } else {
       opponent.hp = Math.max(0, opponent.hp - dmgResult.damage);
 
@@ -280,9 +293,8 @@ export async function processBattleTurn(groupId, action) {
     }
 
     battle.defenceCooldown[fighterNum] = 2;
-    logs.push(`🛡️ *${currentFighter.name}* braces for impact! Defence ready for 2 turns.`);
-  } else if (action.type === 'timeout') {
-    logs.push(`⏰ *${currentFighter.name}* took too long and forfeited the turn!`);
+    battle.defending[fighterNum] = true;
+    logs.push(`🛡️ *${currentFighter.name}* braces and will block the next attack!`);
   }
 
   // Check for battle end
