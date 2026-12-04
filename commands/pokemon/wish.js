@@ -1,20 +1,19 @@
 /**
- * Wish / gacha - simplified Radiant Banner pulls
+ * Wish / gacha - Radiant Banner pulls with real Pokémon names
  */
 import { personKey, senderOf } from '../../utils/targets.js';
 import {
   ensureAccount,
   getAccount,
   deductRadiantCrystals,
-  addInventoryItem,
-  getRadiantCrystals
+  addInventoryItem
 } from '../../systems/economy/economyStore.js';
 import docStore from '../../systems/database/docStore.js';
 import { COLLECTION_NAME } from '../../systems/pokemon/constants.js';
-import { getStaticData, getDexId } from '../../systems/pokemon/pokemonStore.js';
-import { box, usage } from '../../utils/formatter.js';
+import { getPokemonByDexId } from '../../systems/pokemon/pokemonStore.js';
+import { box } from '../../utils/formatter.js';
 
-const COST_PER_WISH = 160; // crystals
+const COST_PER_WISH = 160;
 const PITY_HARD = 90;
 
 async function loadBanner() {
@@ -24,8 +23,8 @@ async function loadBanner() {
   } catch {
     return {
       name: 'NEO Radiant Banner',
-      featured5Star: 25, // Pikachu fallback dex-ish
-      pool4Star: [6, 3, 133],
+      featured5Star: 483,
+      pool4Star: [3, 700, 197],
       pool3StarPool: [
         { itemName: 'Level Orb', chance: 50 },
         { itemName: 'Raid Pass', chance: 30 },
@@ -37,7 +36,6 @@ async function loadBanner() {
 }
 
 function rollRarity(pity) {
-  // soft pity from 74
   let rate5 = 0.006;
   if (pity >= 74) rate5 += (pity - 73) * 0.06;
   if (pity >= PITY_HARD - 1) rate5 = 1;
@@ -45,6 +43,12 @@ function rollRarity(pity) {
   if (r < rate5) return 5;
   if (r < rate5 + 0.051) return 4;
   return 3;
+}
+
+function resolveDex(dexId) {
+  const p = getPokemonByDexId(dexId);
+  if (p) return { name: p.name, dexId: p.id, cardImage: p.cardImage };
+  return { name: `Dex#${dexId}`, dexId, cardImage: null };
 }
 
 export default {
@@ -55,6 +59,21 @@ export default {
   usage: '[1-10]|info',
   scope: 'both',
   async execute(sock, message, args, ctx) {
+    // Ensure static data maps exist for name resolution
+    try {
+      await import('../../systems/pokemon/pokemonStore.js').then((m) =>
+        m.pokemonStore.countMessage?.('__warmup__')
+      );
+    } catch (_) {}
+    // Force load via getPokemonByDexId path
+    try {
+      const store = await import('../../systems/pokemon/pokemonStore.js');
+      if (store.getPokemonByDexId && !store.getPokemonByDexId(1)) {
+        // trigger lazy load through getDexId
+        await store.getDexId?.('Pikachu');
+      }
+    } catch (_) {}
+
     const who = senderOf(message);
     ensureAccount(who, message.pushName);
     const userKey = personKey(who);
@@ -63,11 +82,12 @@ export default {
 
     const sub = (args[0] || '1').toLowerCase();
     if (sub === 'info' || sub === 'help') {
+      const featured = resolveDex(banner.featured5Star);
       return message.reply(box('RADIANT BANNER', [
         `🌠 *${banner.name}*`,
+        `⭐⭐⭐⭐⭐ Featured: *${featured.name}*`,
         `💎 Cost: *${COST_PER_WISH}* crystals / wish`,
         `🎯 Soft pity 74 · Hard pity ${PITY_HARD}`,
-        '⭐⭐⭐⭐⭐ Featured / ⭐⭐⭐⭐ pool / ⭐⭐⭐ items',
         '',
         `Your crystals: *${wallet.radiantCrystals || 0}*`,
         `Pity: *${wallet.wishPity || 0}*`,
@@ -84,15 +104,22 @@ export default {
     const crystals = wallet.radiantCrystals || 0;
     if (crystals < cost) {
       return message.reply(box('Not Enough Crystals', [
-        `Need *${cost}*, have *${crystals}*.`,
-        '_Catch Legendaries/Mythicals or win raids to earn crystals._'
+        `Need *${cost}*, have *${crystals}*.`
       ]));
     }
 
     const ded = await deductRadiantCrystals(userKey, cost);
-    if (!ded.success) {
-      return message.reply(box('Wish Failed', ['❌ Could not deduct crystals.']));
+    if (!ded?.success && ded !== true) {
+      // some implementations return wallet; accept if crystals decreased path
+      if (typeof ded === 'object' && ded.success === false) {
+        return message.reply(box('Wish Failed', ['❌ Could not deduct crystals.']));
+      }
     }
+
+    // Ensure data loaded
+    await import('../../systems/pokemon/pokemonStore.js').then(async (m) => {
+      if (m.getDexId) await m.getDexId('Bulbasaur');
+    }).catch(() => {});
 
     let pity = wallet.wishPity || 0;
     const results = [];
@@ -104,35 +131,29 @@ export default {
       const rarity = rollRarity(pity);
       if (rarity === 5) {
         pity = 0;
-        // Featured / random legendary-ish by dex id
-        const dexId = banner.featured5Star;
-        let name = `Featured#${dexId}`;
-        const staticData = getStaticData(String(dexId)) || null;
-        // try resolve by scanning - getStaticData expects name; fallback name
-        const entryName = staticData?.name || name;
-        const level = 100;
+        const resolved = resolveDex(banner.featured5Star);
         collection[userKey].entries.push({
-          name: entryName,
-          level,
-          dexId: staticData?.id || dexId,
+          name: resolved.name,
+          level: 100,
+          dexId: resolved.dexId,
           caughtAt: new Date().toISOString(),
           prestigeStamp: wallet.prestigeLevel || 0,
           fromGacha: true
         });
-        results.push({ rarity: 5, text: `⭐⭐⭐⭐⭐ *${entryName}* (Lv.100)` });
+        results.push({ rarity: 5, text: `⭐⭐⭐⭐⭐ *${resolved.name}* (Lv.100)` });
       } else if (rarity === 4) {
         const pool = banner.pool4Star || [25];
         const dexId = pool[Math.floor(Math.random() * pool.length)];
-        const entryName = `4★#${dexId}`;
+        const resolved = resolveDex(dexId);
         collection[userKey].entries.push({
-          name: entryName,
+          name: resolved.name,
           level: 70,
-          dexId,
+          dexId: resolved.dexId,
           caughtAt: new Date().toISOString(),
           prestigeStamp: wallet.prestigeLevel || 0,
           fromGacha: true
         });
-        results.push({ rarity: 4, text: `⭐⭐⭐⭐ *${entryName}* (Lv.70)` });
+        results.push({ rarity: 4, text: `⭐⭐⭐⭐ *${resolved.name}* (Lv.70)` });
       } else {
         const pool = banner.pool3StarPool || [{ itemName: 'Level Orb', chance: 100 }];
         const total = pool.reduce((s, x) => s + (x.chance || 1), 0);
@@ -154,13 +175,11 @@ export default {
     docStore.touch('economy');
     docStore.touch(COLLECTION_NAME);
 
-    const lines = [
+    await message.reply(box('WISH RESULTS', [
       `🌠 *${count} Wish${count > 1 ? 'es' : ''}* (−${cost} 💎)`,
       `Pity now: *${pity}*`,
       '',
       ...results.map((r, i) => `${i + 1}. ${r.text}`)
-    ];
-
-    await message.reply(box('WISH RESULTS', lines));
+    ]));
   }
 };
