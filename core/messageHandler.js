@@ -22,6 +22,7 @@ import { pokemonStore } from '../systems/pokemon/pokemonStore.js';
 import { battleManager } from '../systems/pokemon/battleManager.js';
 import events from './events.js';
 import { isSelf } from '../utils/targets.js';
+import { resolveIdentity, resolveMessageTarget } from '../systems/identity/identityResolver.js';
 import governor from '../systems/antiban/index.js';
 
 const log = child('messages');
@@ -109,6 +110,9 @@ const serialize = (sock, raw) => {
         ? {
               id: context.stanzaId,
               sender: context.participant ? jidNormalizedUser(context.participant) : chat,
+              senderNumber: context.participantAlt && !String(context.participantAlt).endsWith('@lid') ? jidNormalizedUser(context.participantAlt).split('@')[0] : '',
+              senderLid: String(context.participant || '').endsWith('@lid') ? jidNormalizedUser(context.participant).split('@')[0] : String(context.participantAlt || '').endsWith('@lid') ? jidNormalizedUser(context.participantAlt).split('@')[0] : '',
+              participantAlt: context.participantAlt || null,
               message: context.quotedMessage,
               type: getContentType(context.quotedMessage),
               text: (extractText(context.quotedMessage, getContentType(context.quotedMessage)) || '').trim(),
@@ -130,7 +134,9 @@ const serialize = (sock, raw) => {
         isGroup,
         sender,
         fromMe: Boolean(raw.key.fromMe),
-        senderNumber: (senderPn || '').split('@')[0],
+        senderNumber: senderPn && (senderPn.endsWith('@s.whatsapp.net') || senderPn.endsWith('@c.us')) ? senderPn.split('@')[0] : '',
+        senderLid: sender.endsWith('@lid') ? sender.split('@')[0] : senderPn.endsWith('@lid') ? senderPn.split('@')[0] : '',
+        senderJid: sender,
         pushName: raw.pushName || '',
         type,
         mediaType,
@@ -145,6 +151,7 @@ const serialize = (sock, raw) => {
         send: (payload) => sock.sendMessage(chat, typeof payload === 'string' ? { text: payload } : payload),
         react: (emoji) => sock.sendMessage(chat, { react: { text: emoji, key: raw.key } })
     };
+    message.resolveTarget = (arg) => resolveMessageTarget(sock, message, arg);
     return message;
 };
 
@@ -171,19 +178,21 @@ const serializeEdit = (sock, raw) => {
 };
 
 /**
- * v7 can address a sender only by LID (e.g. in groups). When no phone-number
- * JID came with the message, ask the library's LID mapping store for it.
+ * Normalize sender PN/LID pairs through the central Baileys identity resolver.
  */
 const resolvePhoneNumber = async (sock, message) => {
-    const jid = message.isGroup ? message.raw.key.participantAlt || message.raw.key.participant : message.raw.key.remoteJidAlt || message.chat;
-    message.senderLid = message.sender?.endsWith('@lid') ? message.sender.split('@')[0] : '';
-    if (!String(jid || '').endsWith('@lid')) return;
-    try {
-        const pn = await sock.signalRepository?.lidMapping?.getPNForLID(jid);
-        if (pn) message.senderNumber = jidNormalizedUser(pn).split('@')[0];
-    } catch (error) {
-        log.debug(`LID lookup failed: ${describeError(error)}`);
-    }
+    const alt = message.isGroup ? message.raw.key.participantAlt : message.raw.key.remoteJidAlt;
+    const identity = await resolveIdentity(sock, {
+        jid: message.sender,
+        senderNumber: message.senderNumber,
+        senderLid: message.senderLid,
+        participantAlt: alt
+    });
+    message.identity = identity;
+    message.senderNumber = identity.number || '';
+    message.senderLid = identity.lid || '';
+    message.senderJid = identity.jid || message.sender;
+    message.username = identity.username;
 };
 
 /**
