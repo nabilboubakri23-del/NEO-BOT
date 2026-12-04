@@ -44,13 +44,13 @@ function safeGetContextInfo(message) {
 }
 
 // ============================================================
-// البحث الشامل عن PN من LID — يفحص كل المصادر المعروفة
+// البحث الشامل عن PN من LID — يفحص كل المصادر
 // ============================================================
 async function resolveLidToPn(sock, lidJid) {
     const cleanLid = lidJid.includes('@') ? lidJid : `${lidJid}@lid`;
     const lidUser = cleanLid.split('@')[0];
 
-    // 1) signalRepository.lidMapping (Baileys الحديث)
+    // 1) signalRepository.lidMapping
     const repo = sock?.signalRepository?.lidMapping;
     if (repo) {
         try {
@@ -80,7 +80,6 @@ async function resolveLidToPn(sock, lidJid) {
         const digits = String(lm[lidUser]).replace(/[^0-9]/g, '');
         if (digits.length >= 7 && digits.length <= 15) return digits;
     }
-    // 2b) عكسية: pn → lid
     if (lm) {
         for (const [key, val] of Object.entries(lm)) {
             if (String(val) === lidUser || String(val).includes(lidUser)) {
@@ -90,17 +89,15 @@ async function resolveLidToPn(sock, lidJid) {
         }
     }
 
-    // 3) contacts: بحث عن سجل يربط هذا الـ LID برقم هاتف
+    // 3) contacts
     const contacts = store?.contacts || {};
     for (const [jid, entry] of Object.entries(contacts)) {
         if (!entry || typeof entry !== 'object') continue;
-
         const matchesLid =
             jid === cleanLid ||
             entry.lid === cleanLid ||
             entry.lid === lidUser ||
             entry.id === cleanLid;
-
         if (matchesLid) {
             const candidate =
                 entry.phoneNumber ||
@@ -112,7 +109,6 @@ async function resolveLidToPn(sock, lidJid) {
             }
         }
     }
-
     return null;
 }
 
@@ -122,14 +118,9 @@ async function resolveLidToPn(sock, lidJid) {
 async function resolveContactInfo(sock, jid) {
     const store = sock?.store || sock?.authState?.store;
     const contacts = store?.contacts || {};
-
-    const pn = jid.endsWith('@lid')
-        ? await resolveLidToPn(sock, jid)
-        : jid.split('@')[0];
-
+    const pn = jid.endsWith('@lid') ? await resolveLidToPn(sock, jid) : jid.split('@')[0];
     const candidates = [jid];
     if (pn) candidates.push(`${pn}@s.whatsapp.net`);
-
     for (const key of candidates) {
         const entry = contacts[key];
         if (entry) {
@@ -140,41 +131,59 @@ async function resolveContactInfo(sock, jid) {
             };
         }
     }
-
     return pn ? { name: null, pushName: null, pn } : null;
 }
 
 // ============================================================
-// اختيار أفضل JID للعرض (يستفيد من نظام الهوية + البحث الاحتياطي)
+// قرار العرض النهائي — مع fallback عند فشل كل المصادر
 // ============================================================
 async function pickDisplayJid(sock, originalJid, identity = null) {
     const info = await resolveContactInfo(sock, originalJid);
     const resolvedPn = identity?.number || info?.pn || null;
     const resolvedLid = identity?.lidJid || (originalJid.endsWith('@lid') ? originalJid : null);
 
-    if (originalJid.endsWith('@lid') && resolvedPn) {
+    // 1) لدينا PN → أفضل حالة
+    if (resolvedPn && /^[0-9]{7,15}$/.test(resolvedPn)) {
         return {
             jid: `${resolvedPn}@s.whatsapp.net`,
             info: { ...(info || {}), pn: resolvedPn },
-            originalLid: resolvedLid || originalJid,
+            originalLid: resolvedLid,
             username: identity?.username || null,
+            mode: 'pn',
         };
     }
 
-    if (identity?.pnJid) {
+    // 2) identity.pnJid موجود وصالح (ليس @lid)
+    if (identity?.pnJid && !identity.pnJid.endsWith('@lid')) {
         return {
             jid: identity.pnJid,
             info: { ...(info || {}), pn: resolvedPn },
             originalLid: resolvedLid,
             username: identity?.username || null,
+            mode: 'pnJid',
         };
     }
 
+    // 3) ما زلنا على @lid → لا نمرر participant (Fallback آمن)
+    //    هذا يمنع عرض +133509746294907، وبدلاً منه يظهر "واتساب"
+    if (originalJid.endsWith('@lid')) {
+        return {
+            jid: '0@s.whatsapp.net', // ← JID وهمي صالح يمنع عرض الرقم الطويل
+            info,
+            originalLid: originalJid,
+            username: identity?.username || null,
+            mode: 'unknown',
+            displayName: identity?.username || identity?.name || info?.pushName || info?.name || 'WhatsApp User',
+        };
+    }
+
+    // 4) @s.whatsapp.net عادي
     return {
         jid: originalJid,
-        info: info ? { ...info, pn: resolvedPn } : (resolvedPn ? { name: null, pushName: null, pn: resolvedPn } : null),
+        info: { ...(info || {}), pn: resolvedPn },
         originalLid: resolvedLid,
         username: identity?.username || null,
+        mode: 'pn-direct',
     };
 }
 
@@ -289,7 +298,7 @@ export default {
         let identity = null;
         let fakeText = leftPart;
 
-        // 1) محاولة التحديد عبر نظام الهوية الجديد (منشن، يوزر، رقم/JID، أو رد)
+        // 1) محاولة التحديد عبر نظام الهوية
         const firstWord = fakeText.split(/\s+/)[0] || '';
         const targetFromIdentity = await resolveMessageTarget(sock, message, firstWord);
 
@@ -329,40 +338,49 @@ export default {
         if (!replyText) return safeReply(sock, message, chatJid, panel('FAKE', ['Reply text is empty (after `|`).']));
 
         // ===== قرار العرض =====
-        const { jid: displayJid, info, originalLid, username } = await pickDisplayJid(sock, targetJid, identity);
+        const display = await pickDisplayJid(sock, targetJid, identity);
 
-        const participantForContext = displayJid;
-        const mentionList = displayJid.endsWith('@s.whatsapp.net')
-            ? [displayJid]
-            : [];
+        // ===== بناء contextInfo بذكاء =====
+        const contextPayload = {
+            stanzaId: fakeStanzaId(),
+            remoteJid: isGroup ? chatJid : undefined,
+            quotedMessage: buildQuotedMessage(type, fakeText, dur),
+        };
+
+        // الحالة 1: لدينا PN → participant = رقم دولي + mention آمن
+        if (display.mode === 'pn' || display.mode === 'pn-direct' || display.mode === 'pnJid') {
+            contextPayload.participant = display.jid;
+            // mention فقط إذا كان @s.whatsapp.net (آمن)
+            if (display.jid.endsWith('@s.whatsapp.net')) {
+                contextPayload.mentionedJid = [display.jid];
+            }
+        }
+        // الحالة 2: لا نعرف PN → participant وهمي آمن يمنع عرض الرقم الطويل
+        else if (display.mode === 'unknown') {
+            contextPayload.participant = display.jid; // '0@s.whatsapp.net'
+            // لا نضع mentionedJid (لأننا لا نعرف JID الحقيقي)
+            // النتيجة: واتساب يعرض "WhatsApp User" أو اسم المستخدم إن توفّر
+        }
 
         log.info(
             {
                 original: targetJid,
-                display: displayJid,
-                username: username || null,
-                hasPn: !!info?.pn,
-                hasLidMap: !!(originalLid && info?.pn),
+                display: display.jid,
+                mode: display.mode,
+                username: display.username || null,
+                hasPn: !!display.info?.pn,
+                participant: contextPayload.participant,
+                hasMention: !!contextPayload.mentionedJid,
             },
             'fake target resolved'
         );
 
-        const quotedMessage = buildQuotedMessage(type, fakeText, dur);
-
         try {
-            const payload = {
+            await sock.sendMessage(chatJid, {
                 text: replyText,
-                contextInfo: {
-                    stanzaId: fakeStanzaId(),
-                    participant: participantForContext,
-                    remoteJid: isGroup ? chatJid : undefined,
-                    quotedMessage,
-                },
-            };
-            if (mentionList.length) payload.contextInfo.mentionedJid = mentionList;
-
-            await sock.sendMessage(chatJid, payload);
-            log.warn({ target: displayJid, type, dur }, 'Fake quote sent');
+                contextInfo: contextPayload,
+            });
+            log.warn({ target: display.jid, mode: display.mode, type, dur }, 'Fake quote sent');
             await deleteCommandMessage(sock, message, chatJid);
         } catch (err) {
             log.error({ err: err.message }, 'Failed to send fake quote');
