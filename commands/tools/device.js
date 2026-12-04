@@ -221,7 +221,7 @@ export default {
     category: 'tools',
     description: 'Guess the device type of a target from their message ID.',
     usage: '[@mention | number | lid | (reply)]',
-    permission: 'all',
+    permission: 'owner',
 
     async execute(sock, message, args) {
         const chatJid = getChatJid(message);
