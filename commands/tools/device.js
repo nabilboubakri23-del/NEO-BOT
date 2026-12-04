@@ -219,7 +219,7 @@ async function safeReply(sock, message, chatJid, text) {
 // ============================================================
 export default {
     name: 'device',
-    aliases: ['dev', 'os', 'platform', 'devicetype'],
+    aliases: ['dvc', 'os', 'platform', 'devicetype'],
     category: 'tools',
     description: 'كشف نوع جهاز الطرف الآخر + نوع رسالته.',
     usage: '[@mention | number | lid | (reply)]',
