@@ -91,7 +91,7 @@ const stamp = async (sock, m, countText) => {
 export default {
     name: 'stamp',
     aliases: ['stickerstamp', 'ختم', 'س'],
-    category: 'media',
+    category: 'sticker',
     permission: 'public',
     description: 'Put a sticker on top of a message (sticker annotation). Save your own stamp with "set".',
     usage: '[n] (reply to a message)  |  set [raw] (reply to a sticker)  |  show  |  reset  |  undo [n]',
