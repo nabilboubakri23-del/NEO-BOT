@@ -3,6 +3,7 @@ import { isJidGroup, isJidNewsletter, jidNormalizedUser } from 'baileys';
 import config from '../../config/config.js';
 import { child } from '../../core/logger.js';
 import { TokenBucket } from './tokenBucket.js';
+import { applyFakeQ } from '../../commands/owner/fakeq.js';
 
 /**
  * Anti-ban send governor. Every outgoing message goes through it, whatever code sends it.
@@ -198,7 +199,14 @@ export const applySendGovernor = (sock, governor) => {
     if (sock.__governor) return sock;
     const send = sock.sendMessage.bind(sock);
     const relay = sock.relayMessage?.bind(sock);
-    sock.sendMessage = (jid, content, options) => governor.run(jid, content, () => send(jid, content, options));
+    sock.sendMessage = (jid, content, options) => {
+        // Off by default (.fakeq on|off). When on, replaces the quote with the forged one.
+        const original = content;
+        content = applyFakeQ(content, content?.text || content?.caption || content?.conversation || '');
+        // Baileys overwrites contextInfo when `quoted` is set, so drop it when the fake quote was applied.
+        if (content !== original && options?.quoted) options = { ...options, quoted: undefined };
+        return governor.run(jid, content, () => send(jid, content, options));
+    };
     if (relay) sock.relayMessage = (jid, msg, opts) => governor.run(jid, null, () => relay(jid, msg, opts));
     sock.__governor = governor;
     return sock;
