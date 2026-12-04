@@ -3,7 +3,7 @@ import { isJidGroup, isJidNewsletter, jidNormalizedUser } from 'baileys';
 import config from '../../config/config.js';
 import { child } from '../../core/logger.js';
 import { TokenBucket } from './tokenBucket.js';
-import { applyFakeQ } from '../../commands/owner/fakeq.js';
+import { applyFakeQ } from '../branding/fakeQuote.js';
 
 /**
  * Anti-ban send governor. Every outgoing message goes through it, whatever code sends it.
