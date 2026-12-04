@@ -22,14 +22,13 @@ function resolveItemKey(itemName, catalog) {
     if ((details.aliases || []).some((a) => String(a).toLowerCase() === q)) return id;
   }
 
-  const matches = [];
+  const matches = new Set();
   for (const [id, details] of Object.entries(catalog)) {
     const names = [id, details.displayName, ...(details.aliases || [])]
       .filter(Boolean).map((value) => String(value).toLowerCase());
-    if (names.some((name) => name.startsWith(q) || q.startsWith(name))) matches.push(id);
+    if (names.some((name) => name.startsWith(q) || q.startsWith(name))) matches.add(id);
   }
-  return matches.length === 1 ? matches[0] : null;
-  return null;
+  return matches.size === 1 ? [...matches][0] : null;
 }
 
 export default {
@@ -54,6 +53,10 @@ export default {
         '',
         'Examples:',
         `• \`${ctx.prefix}shop buy pokeball 5\``,
+        `• \`${ctx.prefix}shop buy great ball\``,
+        `• \`${ctx.prefix}shop buy ultra ball\``,
+        `• \`${ctx.prefix}shop buy net ball\``,
+        `• \`${ctx.prefix}shop buy rare candy\``,
         `• \`${ctx.prefix}shop buy level orb\``,
         `• \`${ctx.prefix}shop buy raid pass 2\``,
         '',

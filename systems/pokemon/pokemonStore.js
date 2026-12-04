@@ -462,7 +462,7 @@ function getObtainedCardsSync() {
   return [];
 }
 
-export async function attemptCatch(groupId, userKey, guessedName) {
+export async function attemptCatch(groupId, userKey, guessedName, { ball = 'pokeball' } = {}) {
   await loadPokemonData();
 
   const summon = activeSummons.get(groupId);
@@ -537,20 +537,36 @@ export async function attemptCatch(groupId, userKey, guessedName) {
       docStore.touch('economy');
     }
 
+    const ballId = String(ball || 'pokeball').toLowerCase().replace(/[_-]+/g, ' ').trim();
+    const ballName = ({ pokeball: 'Pokéball', 'poke ball': 'Pokéball', 'great ball': 'Great Ball', great: 'Great Ball', greatball: 'Great Ball', 'ultra ball': 'Ultra Ball', ultra: 'Ultra Ball', ultraball: 'Ultra Ball', 'net ball': 'Net Ball', net: 'Net Ball', netball: 'Net Ball', 'master ball': 'Master Ball', master: 'Master Ball', masterball: 'Master Ball' })[ballId];
+    if (!ballName) { unlock(); return { success: false, reason: 'invalid_ball' }; }
     const ballCost = isSummonCatch ? 2 : 1;
-    if ((wallet.pokeballs || 0) < ballCost) {
+    const standardBall = ballName === 'Pokéball';
+    const inventoryBall = standardBall ? null : (wallet.inventory || []).find((item) => item.itemName.toLowerCase() === ballName.toLowerCase());
+    const available = standardBall ? (wallet.pokeballs || 0) : (inventoryBall?.quantity || 0);
+    if (available < ballCost) {
       unlock();
-      return { success: false, reason: 'no_pokeballs' };
+      return { success: false, reason: standardBall ? 'no_pokeballs' : 'no_selected_ball', ballName, needed: ballCost, have: available };
     }
-    wallet.pokeballs -= ballCost;
+    if (standardBall) wallet.pokeballs -= ballCost;
+    else {
+      inventoryBall.quantity -= ballCost;
+      if (inventoryBall.quantity <= 0) wallet.inventory = wallet.inventory.filter((item) => item !== inventoryBall);
+    }
     docStore.touch('economy');
-    const remainingBalls = wallet.pokeballs;
+    const remainingBalls = wallet.pokeballs || 0;
+    const remainingSelectedBalls = standardBall ? remainingBalls : Math.max(0, available - ballCost);
 
     let rate = BASE_CATCH_RATE;
     if (isSummonCatch) {
       const tries = spawn.triesLeft ?? 3;
       rate = tries >= 3 ? 0.5 : tries === 2 ? 0.65 : 0.75;
     }
+    const typeNames = (spawn.types || []).map((type) => String(type).toLowerCase());
+    const multiplier = ballName === 'Great Ball' ? 1.5 : ballName === 'Ultra Ball' ? 2 :
+      ballName === 'Net Ball' && typeNames.some((type) => type === 'water' || type === 'bug') ? 3 : 1;
+    if (ballName === 'Master Ball') rate = 1;
+    else rate = Math.min(0.99, 1 - ((1 - rate) ** multiplier));
 
     const catchRoll = Math.random();
     if (catchRoll > rate) {
@@ -567,6 +583,8 @@ export async function attemptCatch(groupId, userKey, guessedName) {
         reason: 'ball_failed',
         pokemonName: spawn.name,
         remainingBalls,
+        remainingSelectedBalls,
+        ballName,
         triesLeft: isSummonCatch ? spawn.triesLeft : undefined
       };
     }
@@ -574,6 +592,9 @@ export async function attemptCatch(groupId, userKey, guessedName) {
     activeSpawns.delete(groupId);
     if (isSummonCatch) activeSummons.delete(groupId);
     void docStore.open(SPAWN_STATE_NAME, () => ({})).then((states) => { delete states[groupId]; docStore.touch(SPAWN_STATE_NAME); }).catch(() => {});
+
+    const hasShinyCharm = (wallet.inventory || []).some((item) => item.itemName.toLowerCase() === 'shiny charm' && item.quantity > 0);
+    const isShiny = Math.random() < (hasShinyCharm ? 1 / 100 : 1 / 500);
 
     const specialNames = SPECIAL_CARDS.map(c => c.name);
     if (specialNames.includes(spawn.name.toLowerCase())) {
@@ -614,7 +635,8 @@ export async function attemptCatch(groupId, userKey, guessedName) {
       level: finalLevel,
       dexId: spawn.dexId,
       caughtAt: new Date().toISOString(),
-      prestigeStamp: wallet.prestigeLevel || 0
+      prestigeStamp: wallet.prestigeLevel || 0,
+      isShiny
     };
     collection[userKey].entries.push(entry);
     docStore.touch(COLLECTION_NAME);
@@ -639,13 +661,16 @@ export async function attemptCatch(groupId, userKey, guessedName) {
         height: spawn.height,
         genus: spawn.genus,
         isLegendary: spawn.isLegendary,
-        isMythical: spawn.isMythical
+        isMythical: spawn.isMythical,
+        isShiny
       },
       coinReward,
       crystalReward,
       totalCoins: updatedWallet.coins,
       totalCrystals: updatedWallet.radiantCrystals || 0,
       remainingBalls,
+      remainingSelectedBalls,
+      ballName,
       levelCap,
       xpGained: isSummonCatch ? SUMMON_CATCH_XP : CATCH_XP,
       newLevel: xpResult.level,
@@ -669,10 +694,10 @@ export async function getUserPokedex(userKey) {
   const byName = new Map();
   for (const e of data.entries) {
     if (e.userId === 'marketplace_listed') continue;
-    const key = e.name.toLowerCase();
+    const key = `${e.name.toLowerCase()}|${e.isShiny ? 'shiny' : 'normal'}`;
     const prev = byName.get(key);
     if (!prev) {
-      byName.set(key, { name: e.name, count: 1, bestLevel: e.level || 1, dexId: e.dexId });
+      byName.set(key, { name: e.name, isShiny: !!e.isShiny, count: 1, bestLevel: e.level || 1, dexId: e.dexId });
     } else {
       prev.count += 1;
       if ((e.level || 1) > prev.bestLevel) prev.bestLevel = e.level || 1;

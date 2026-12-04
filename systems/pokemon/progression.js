@@ -4,6 +4,7 @@
  */
 export {
   applyLevelOrb as useLevelOrb,
+  applyRareCandy,
   applyEnchantedStardust as useEnchantedStardust,
   checkPrestigeEligibility,
   performPrestige,

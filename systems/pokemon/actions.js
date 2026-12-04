@@ -32,10 +32,26 @@ function findEntry(collection, userKey, pokemonName) {
   const data = collection[userKey];
   if (!data?.entries?.length) return null;
   const idx = data.entries.findIndex(
-    (e) => e.name.toLowerCase() === pokemonName.toLowerCase()
+    (e) => e.name.toLowerCase() === pokemonName.toLowerCase() && e.userId !== 'marketplace_listed'
   );
   if (idx === -1) return null;
   return { data, idx, entry: data.entries[idx] };
+}
+
+/** Rare Candy: deterministic +1 level, with inventory and cap validation. */
+export async function applyRareCandy(userKey, pokemonName) {
+  const collection = await openCollection();
+  const found = findEntry(collection, userKey, pokemonName);
+  if (!found) return { success: false, reason: 'no_pokemon' };
+  const wallet = getAccount({ number: userKey, lid: userKey }) || (await ensureAccount({ number: userKey }));
+  const cap = getLevelCap(wallet);
+  const oldLevel = found.entry.level || 1;
+  if (oldLevel >= cap) return { success: false, reason: 'max_level', cap, level: oldLevel };
+  const removed = await removeInventoryItem(userKey, 'Rare Candy', 1);
+  if (!removed) return { success: false, reason: 'no_candy' };
+  found.entry.level = oldLevel + 1;
+  docStore.touch(COLLECTION_NAME);
+  return { success: true, pokemonName: found.entry.name, oldLevel, newLevel: found.entry.level, levelsGained: 1, cap };
 }
 
 /** Level Orb: 60% success, +1..5 levels up to cap */

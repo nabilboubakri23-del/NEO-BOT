@@ -11,16 +11,23 @@ export default {
   name: 'catch',
   aliases: ['c'],
   category: 'games',
-  description: 'Catch a spawned Pokémon. Usage: .catch <name>',
-  usage: '<pokemon name>',
+  description: 'Catch a spawned Pokémon. Optional: .catch <name> --ball great|ultra|net|master',
+  usage: '<pokemon name> [--ball great|ultra|net|master]',
   scope: 'group',
   async execute(sock, message, args, ctx) {
     const groupId = message.chat;
     const userKey = personKey(senderOf(message));
-    const guessedName = args.join(' ').trim();
+    const catchArgs = [...args];
+    let ball = 'pokeball';
+    const ballFlag = catchArgs.indexOf('--ball');
+    if (ballFlag >= 0) {
+      ball = catchArgs[ballFlag + 1] || '';
+      catchArgs.splice(ballFlag, Math.min(2, catchArgs.length - ballFlag));
+    }
+    const guessedName = catchArgs.join(' ').trim();
 
-    // Allow empty name only when diaper mode may apply (store decides)
-    const result = await pokemonStore.attemptCatch(groupId, userKey, guessedName || '');
+    // Allow empty name only when diaper mode may apply (store decides).
+    const result = await pokemonStore.attemptCatch(groupId, userKey, guessedName || '', { ball });
 
     if (!result.success) {
       const reasonMessages = {
@@ -30,6 +37,8 @@ export default {
         too_fast: `⚡ *Too Fast!* Pokélocked **${result.lockDuration}s**.`,
         wrong_name: '❌ *Wrong name!* Check the spawn announcement.',
         no_pokeballs: '❌ *No Poké Balls!* Buy some: `.shop buy pokeball`',
+        no_selected_ball: `❌ You need ${result.needed} ${result.ballName}(s) in your inventory.`,
+        invalid_ball: '❌ Unknown ball. Use pokeball, great, ultra, net, or master.',
         ball_failed: `💥 *Ball broke!* ${result.pokemonName} escaped.` +
           (result.triesLeft != null ? `\nTries left: ${result.triesLeft}` : '') +
           `\nBalls left: ${result.remainingBalls}`,
@@ -49,12 +58,14 @@ export default {
     let catchText = `🎉 *CAUGHT!*${result.wasSummon ? ' 🕯️' : ''}\n\n`;
     catchText += `✨ *${p.name}* ${levelBadge}\n`;
     catchText += `📊 Level: *${p.level}*\n`;
+    if (p.isShiny) catchText += `✨ *SHINY!*\n`;
+    catchText += `🎯 Ball: *${result.ballName || 'Pokéball'}*\n`;
     catchText += `🔖 Type: ${types}\n`;
     catchText += `💰 +${(result.coinReward || 0).toLocaleString()} PokéCoins\n`;
     if (result.crystalReward > 0) {
       catchText += `💎 +${result.crystalReward} Radiant Crystals\n`;
     }
-    catchText += `🎯 Balls left: ${result.remainingBalls}\n`;
+    catchText += `🎯 Balls left: ${result.remainingSelectedBalls ?? result.remainingBalls}\n`;
     catchText += `📈 XP +${xpGained}` +
       (result.newLevel != null ? ` (Lv.${result.newLevel}${result.levelUp ? ' ⬆️' : ''})` : '') + '\n';
     catchText += `💰 Total: ${(result.totalCoins || 0).toLocaleString()} | 💎 ${(result.totalCrystals || 0).toLocaleString()}`;

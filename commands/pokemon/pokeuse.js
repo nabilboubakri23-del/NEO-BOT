@@ -12,6 +12,7 @@ import {
 } from '../../systems/economy/economyStore.js';
 import {
   useLevelOrb,
+  applyRareCandy,
   useEnchantedStardust,
   summonPokemon,
   getSummonedSpawn
@@ -63,6 +64,7 @@ export default {
         `📝 Usage: \`${ctx.prefix}pokeuse <item> [target]\``,
         '',
         'Examples:',
+        `• \`${ctx.prefix}pokeuse rare candy Pikachu\``,
         `• \`${ctx.prefix}pokeuse level orb Pikachu\``,
         `• \`${ctx.prefix}pokeuse summoning candle Mewtwo\``,
         `• \`${ctx.prefix}pokeuse enchanted stardust Charizard\``
@@ -81,6 +83,23 @@ export default {
     if (!target && !selfItems.includes(item.id)) {
       if (item.guide) return message.reply(item.guide);
       return message.reply(usage(this, ctx.prefix, `Specify a target for *${item.displayName}*.`));
+    }
+
+    // —— Rare Candy ——
+    if (item.id === 'rare candy') {
+      const result = await applyRareCandy(userKey, target);
+      if (result.success) {
+        return message.reply(box('RARE CANDY', [
+          `🍬 *${result.pokemonName}* grew stronger!`,
+          `📊 ${result.oldLevel} → *${result.newLevel}* / ${result.cap}`
+        ]));
+      }
+      const msgs = {
+        no_candy: '❌ You have no Rare Candy. Buy one with `.shop buy rare candy`.',
+        no_pokemon: `❌ You do not own *${target}*.`,
+        max_level: `❌ *${target}* is already at the level cap (${result.cap}).`
+      };
+      return message.reply(box('RARE CANDY', [msgs[result.reason] || `❌ ${result.reason}`]));
     }
 
     // —— Level Orb ——

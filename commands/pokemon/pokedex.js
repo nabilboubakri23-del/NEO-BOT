@@ -82,7 +82,7 @@ export default {
 
     items.forEach((p, i) => {
       const rank = start + i + 1;
-      list += `${getLevelBadge(p.bestLevel)} *#${rank}* │ *${p.name}* — Lv.${p.bestLevel} (×${p.count})\n`;
+      list += `${getLevelBadge(p.bestLevel)} *#${rank}* │ ${p.isShiny ? '✨ ' : ''}*${p.name}* — Lv.${p.bestLevel} (×${p.count})\n`;
     });
 
     list += `━━━━━━━━━━━━━━━━━━━━\n`;
