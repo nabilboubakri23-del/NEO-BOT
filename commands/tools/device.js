@@ -1,6 +1,6 @@
 // src/commands/tools/device.js
 // Command: .device [@mention | number | lid | (reply)]
-// Detects guessed device type (android/ios/web/desktop/unknown) from message ID.
+// Detects guessed device type + message type, integrated with identity resolver.
 
 import { getDevice } from 'baileys';
 import config from '../../config/config.js';
@@ -136,7 +136,7 @@ function detectMessageType(rawMsg) {
 }
 
 // ============================================================
-// Find latest message for target
+// Find latest message for target (Fallback)
 // ============================================================
 function findLatestMessageForTarget(sock, chatJid, targetIdentity, fallbackJid) {
     const store = sock?.store || sock?.authState?.store;
@@ -189,7 +189,7 @@ function findLatestMessageForTarget(sock, chatJid, targetIdentity, fallbackJid) 
 }
 
 // ============================================================
-// Device label (DO NOT overclaim — getDevice only guesses)
+// Device label
 // ============================================================
 function formatDeviceLabel(rawDevice) {
     const d = String(rawDevice || 'unknown').toLowerCase();
@@ -217,17 +217,18 @@ async function safeReply(sock, message, chatJid, text) {
 // ============================================================
 export default {
     name: 'device',
-    aliases: ['dvc', 'os', 'platform', 'devicetype'],
+    aliases: ['dev', 'os', 'platform', 'devicetype'],
     category: 'tools',
     description: 'Guess the device type of a target from their message ID.',
     usage: '[@mention | number | lid | (reply)]',
-    permission: 'owner',
+    permission: 'all',
 
     async execute(sock, message, args) {
         const chatJid = getChatJid(message);
         if (!chatJid) return;
 
-        if (!args.length || args[0] === 'help' || args[0] === '-h') {
+        // ✅ تم إصلاح الشرط هنا: نتحقق من المساعدة فقط إذا كان هناك وسيط فعلي يطلب المساعدة
+        if (args.length > 0 && (args[0] === 'help' || args[0] === '-h')) {
             return safeReply(sock, message, chatJid, panel('DEVICE HELP', [
                 `${CMD}            (reply to a message)`,
                 `${CMD} @user      (mention)`,
@@ -340,23 +341,24 @@ export default {
         // 4) Detect message type
         const messageType = detectMessageType(quotedRawMessage);
 
-        // 5) Build reply
-        const displayTarget =
-            targetIdentity?.number ||
-            targetIdentity?.lid ||
-            (targetJid ? targetJid.split('@')[0] : 'Unknown');
-
+        // 5) Build reply (Maximized with Identity Info)
         const lines = [
-            `Mode: ${sourceMode}`,
-            `Target: ${displayTarget}`,
-            ...(targetIdentity?.username ? [`Username: @${targetIdentity.username}`] : []),
-            '',
-            `Device: ${formatDeviceLabel(rawDevice)}`,
-            `Message Type: ${messageType}`,
-            `Message ID: ${stanzaId}`,
-            '',
-            'Device is a guess from message ID, not real hardware info.',
+            `Mode: ${sourceMode.toUpperCase()}`,
+            `Target: ${targetIdentity?.number || targetJid?.split('@')[0] || 'Unknown'}`,
         ];
+
+        // إضافة معلومات الهوية إذا كانت متوفرة من نظامك السابق
+        if (targetIdentity?.username) lines.push(`Username: @${targetIdentity.username}`);
+        if (targetIdentity?.name) lines.push(`Name: ${targetIdentity.name}`);
+        if (targetIdentity?.pushName) lines.push(`PushName: ${targetIdentity.pushName}`);
+        if (targetIdentity?.lidJid) lines.push(`LID: ${targetIdentity.lidJid.split('@')[0]}`);
+
+        lines.push('');
+        lines.push(`Device: ${formatDeviceLabel(rawDevice)}`);
+        lines.push(`Message Type: ${messageType}`);
+        lines.push(`Message ID: ${stanzaId}`);
+        lines.push('');
+        lines.push('Device is a guess from message ID, not real hardware info.');
 
         log.info(
             { targetJid, rawDevice, messageType, stanzaId, sourceMode },
