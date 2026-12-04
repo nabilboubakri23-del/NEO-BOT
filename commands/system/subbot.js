@@ -21,7 +21,7 @@ const duration = (expiresAt) => {
 export default {
     name: 'subbot',
     aliases: ['sub', 'بوتفرعي'],
-    category: 'subbots',
+    category: 'system',
     description: 'إنشاء وإدارة بوت فرعي مع جلسة وبيانات منفصلة خاصة بك.',
     usage: '[start|status|stop|renew|help]',
     permission: 'public',
