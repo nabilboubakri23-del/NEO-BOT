@@ -14,7 +14,7 @@ const activeChallenges = new Map();
 export default {
   name: 'fight',
   aliases: ['battle', 'duel'],
-  category: 'pokemon',
+  category: 'games',
   description: 'Battle another trainer. Usage: .fight @user <pokemon> | .fight accept @user <pokemon>',
   usage: '<@user> <pokemon> | accept <@user> <pokemon>',
   minArgs: 2,
