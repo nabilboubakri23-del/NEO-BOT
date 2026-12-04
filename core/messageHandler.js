@@ -196,6 +196,52 @@ const resolvePhoneNumber = async (sock, message) => {
 };
 
 /**
+ * Build and send a wild Pokemon spawn announcement to a group.
+ * Marks the spawn as sent so the anti-snipe grace period starts.
+ */
+const announcePokemonSpawn = async (sock, groupId, spawn) => {
+    if (!spawn?.name) return;
+
+    let spawnText =
+        `🌿 *A wild ${spawn.name} appeared!* 🌿\n\n` +
+        `Type \`${config.bot.prefix}catch ${spawn.name}\` to catch it!\n\n` +
+        `⏳ _Hurry! It will flee in 2 minutes!_`;
+
+    if (spawn.rarity === 'easter egg') {
+        spawnText =
+            `\n` +
+            `⠀⠀⠀ ✧･ﾟ: *✧･ﾟ:*  👑  *:･ﾟ✧*:･ﾟ✧\n` +
+            `⠀⠀⠀⠀ *MYSTERIOUS ANOMALY*\n` +
+            `⠀⠀⠀ ✧･ﾟ: *✧･ﾟ:*  💎  *:･ﾟ✧*:･ﾟ✧\n\n` +
+            `ꕥ 𝗘𝗡𝗧𝗜𝗧𝗬 »  *${spawn.name.toUpperCase()}*\n` +
+            `ꕥ 𝗥𝗔𝗥𝗜𝗧𝗬 »  🌟 EASTER EGG 🌟\n\n` +
+            `> _Type \`${config.bot.prefix}catch ${spawn.name}\` to claim this divine artifact!_\n\n` +
+            `⏳ _Hurry before it vanishes into the void!_`;
+    }
+
+    try {
+        if (spawn.cardImage) {
+            await sock.sendMessage(groupId, {
+                image: { url: spawn.cardImage },
+                caption: spawnText
+            });
+        } else {
+            await sock.sendMessage(groupId, { text: spawnText });
+        }
+        pokemonStore.markSpawnSent(groupId);
+    } catch (err) {
+        // Fallback to text-only if image URL fails
+        log.warn(`Pokemon spawn image failed for ${groupId}: ${err?.message || err}`);
+        try {
+            await sock.sendMessage(groupId, { text: spawnText });
+            pokemonStore.markSpawnSent(groupId);
+        } catch (textErr) {
+            log.error(`Pokemon spawn announce failed for ${groupId}: ${textErr?.message || textErr}`);
+        }
+    }
+};
+
+/**
  * messages.upsert entry point.
  * Incoming → serialize → filter → command / interaction detection → commandHandler.
  */
@@ -240,13 +286,19 @@ export const handleUpsert = async (sock, { messages, type }) => {
             // A hook returning false stops the message from being routed further.
             if (!message.fromMe && !(await events.barrier('message', { sock, message }))) continue;
 
-            // Count message for Pokemon spawns (group messages only, non-commands)
+            // Pokemon auto-spawn: every SPAWN_INTERVAL group messages (non-commands)
             if (!message.fromMe && message.isGroup && !message.text.startsWith(config.bot.prefix)) {
-              try {
-                await pokemonStore.countMessage(message.chat);
-              } catch (e) {
-                // Ignore spawn errors
-              }
+                try {
+                    const spawn = await pokemonStore.countMessage(message.chat);
+                    if (spawn) {
+                        // Fire-and-forget so we don't block the rest of message routing
+                        announcePokemonSpawn(sock, message.chat, spawn).catch((e) => {
+                            log.error(`Pokemon spawn announce error: ${e?.message || e}`);
+                        });
+                    }
+                } catch (e) {
+                    log.warn(`Pokemon countMessage failed: ${e?.message || e}`);
+                }
             }
 
             const isCommand = message.text.startsWith(config.bot.prefix);
@@ -263,26 +315,26 @@ export const handleUpsert = async (sock, { messages, type }) => {
             } else if (!message.fromMe) {
                 // Check for battle input (-attack, -defence)
                 if (message.isGroup && message.text) {
-                  const battleResult = battleManager.handleBattleInput(message.chat, message.sender, message.text);
-                  if (battleResult.handled) {
-                    // Battle input consumed, process the turn
-                    battleResult.resultPromise.then(async (result) => {
-                      if (result.statusText) {
-                        await sock.sendMessage(message.chat, { text: result.statusText });
-                      }
-                      // If battle is still ongoing, send the prompt for the next player
-                      if (!result.ended && result._nextPromptPromise) {
-                        const nextPrompt = await result._nextPromptPromise;
-                        if (nextPrompt.promptText) {
-                          await sock.sendMessage(message.chat, { text: nextPrompt.promptText });
-                        }
-                      }
-                    }).catch(err => console.error('[Battle] Error processing turn:', err));
-                  } else {
-                    trackMessage(message); // activity stats; commands are tracked by the engine
-                  }
+                    const battleResult = battleManager.handleBattleInput(message.chat, message.sender, message.text);
+                    if (battleResult.handled) {
+                        // Battle input consumed, process the turn
+                        battleResult.resultPromise.then(async (result) => {
+                            if (result.statusText) {
+                                await sock.sendMessage(message.chat, { text: result.statusText });
+                            }
+                            // If battle is still ongoing, send the prompt for the next player
+                            if (!result.ended && result._nextPromptPromise) {
+                                const nextPrompt = await result._nextPromptPromise;
+                                if (nextPrompt.promptText) {
+                                    await sock.sendMessage(message.chat, { text: nextPrompt.promptText });
+                                }
+                            }
+                        }).catch(err => console.error('[Battle] Error processing turn:', err));
+                    } else {
+                        trackMessage(message); // activity stats; commands are tracked by the engine
+                    }
                 } else {
-                  trackMessage(message); // activity stats; commands are tracked by the engine
+                    trackMessage(message); // activity stats; commands are tracked by the engine
                 }
             }
         } catch (error) {
