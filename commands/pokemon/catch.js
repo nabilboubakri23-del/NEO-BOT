@@ -3,11 +3,10 @@
  * Ported from Kitsune's pokemon catch logic
  */
 
-import { personKey } from '../../utils/targets.js';
+import { personKey, senderOf } from '../../utils/targets.js';
 import { pokemonStore } from '../../systems/pokemon/pokemonStore.js';
 import { box, usage } from '../../utils/formatter.js';
-import { typeEmoji, getLevelBadge } from '../../systems/pokemon/constants.js';
-import { CATCH_XP } from '../../systems/pokemon/constants.js';
+import { typeEmoji, getLevelBadge, CATCH_XP } from '../../systems/pokemon/constants.js';
 
 export default {
   name: 'catch',
@@ -19,7 +18,7 @@ export default {
   scope: 'group',
   async execute(sock, message, args, ctx) {
     const groupId = message.chat;
-    const userKey = personKey(message);
+    const userKey = personKey(senderOf(message));
     const guessedName = args.join(' ').trim();
 
     if (!guessedName) {
