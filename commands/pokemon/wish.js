@@ -10,7 +10,7 @@ import {
 } from '../../systems/economy/economyStore.js';
 import docStore from '../../systems/database/docStore.js';
 import { COLLECTION_NAME } from '../../systems/pokemon/constants.js';
-import { getPokemonByDexId } from '../../systems/pokemon/pokemonStore.js';
+import { getPokemonByDexId, ensurePokemonData } from '../../systems/pokemon/pokemonStore.js';
 import { box } from '../../utils/formatter.js';
 
 const COST_PER_WISH = 160;
@@ -18,7 +18,7 @@ const PITY_HARD = 90;
 
 async function loadBanner() {
   try {
-    const { default: b } = await import('../../data/pokemon_gacha_banner.json');
+    const { default: b } = await import('../../data/pokemon_gacha_banner.json', { with: { type: 'json' } });
     return b;
   } catch {
     return {
@@ -59,19 +59,8 @@ export default {
   usage: '[1-10]|info',
   scope: 'both',
   async execute(sock, message, args, ctx) {
-    // Ensure static data maps exist for name resolution
     try {
-      await import('../../systems/pokemon/pokemonStore.js').then((m) =>
-        m.pokemonStore.countMessage?.('__warmup__')
-      );
-    } catch (_) {}
-    // Force load via getPokemonByDexId path
-    try {
-      const store = await import('../../systems/pokemon/pokemonStore.js');
-      if (store.getPokemonByDexId && !store.getPokemonByDexId(1)) {
-        // trigger lazy load through getDexId
-        await store.getDexId?.('Pikachu');
-      }
+      await ensurePokemonData();
     } catch (_) {}
 
     const who = senderOf(message);
@@ -109,17 +98,9 @@ export default {
     }
 
     const ded = await deductRadiantCrystals(userKey, cost);
-    if (!ded?.success && ded !== true) {
-      // some implementations return wallet; accept if crystals decreased path
-      if (typeof ded === 'object' && ded.success === false) {
-        return message.reply(box('Wish Failed', ['❌ Could not deduct crystals.']));
-      }
+    if (typeof ded === 'object' && ded.success === false) {
+      return message.reply(box('Wish Failed', ['❌ Could not deduct crystals.']));
     }
-
-    // Ensure data loaded
-    await import('../../systems/pokemon/pokemonStore.js').then(async (m) => {
-      if (m.getDexId) await m.getDexId('Bulbasaur');
-    }).catch(() => {});
 
     let pity = wallet.wishPity || 0;
     const results = [];
