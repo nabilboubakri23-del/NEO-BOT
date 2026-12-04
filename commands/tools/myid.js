@@ -11,7 +11,7 @@ import { resolveUserTarget } from '../../utils/targets.js';
 export default {
     name: 'myid',
     aliases: ['whoami', 'id', 'userid'],
-    category: 'tools',
+    category: 'system',
     description: 'Show the WhatsApp number, LID and rank of you or someone else.',
     usage: '[number|@mention|reply]',
     permission: 'public',
