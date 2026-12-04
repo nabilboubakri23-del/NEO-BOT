@@ -12,7 +12,7 @@ import { OWNER_NAME } from '../../config/config.js';
 export default {
   name: 'spawn',
   aliases: ['forcespawn'],
-  category: 'pokemon',
+  category: 'games',
   description: 'Force spawn a specific Pokémon in the current group. (Owner only)',
   usage: '<pokemon name>',
   minArgs: 1,

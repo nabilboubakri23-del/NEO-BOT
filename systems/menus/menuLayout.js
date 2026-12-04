@@ -12,7 +12,7 @@ export const CATEGORIES = Object.freeze([
     { key: 'download', title: 'DOWNLOADS', description: 'Videos, music, Pinterest, apps and files.', section: 'MAIN SYSTEMS', aliases: ['downloads', 'dl'] },
     { key: 'knowledge', title: 'KNOWLEDGE', description: 'Wiki, dictionary, weather, prayer, Quran, currency.', section: 'OTHER SYSTEMS', aliases: ['search'] },
     { key: 'automation', title: 'AUTOMATION', description: 'Auto reply, schedules, reminders.', section: 'OTHER SYSTEMS', aliases: [] },
-    { key: 'games', title: 'GAMES & LEVELS', description: 'Games, levels, coins and rewards.', section: 'OTHER SYSTEMS', aliases: ['game', 'fun', 'economy', 'bank', 'levels'] },
+    { key: 'games', title: 'GAMES & LEVELS', description: 'Games, levels, coins, rewards and Pokémon.', section: 'OTHER SYSTEMS', aliases: ['game', 'fun', 'economy', 'bank', 'levels', 'pokemon', 'pkmn'] },
     { key: 'group', title: 'GROUP MANAGER', description: 'Group admin tools.', section: 'OTHER SYSTEMS', aliases: ['groups', 'admin'] },
     { key: 'system', title: 'SYSTEM', description: 'Bot info, statistics and help.', section: 'OTHER SYSTEMS', aliases: ['general', 'info'] },
     { key: 'subbots', title: 'SUB-BOTS', description: 'Create and manage your linked sub-bot session.', section: 'OTHER SYSTEMS', aliases: ['subbot', 'sub-bot'] },

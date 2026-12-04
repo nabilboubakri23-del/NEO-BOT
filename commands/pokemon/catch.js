@@ -11,7 +11,7 @@ import { typeEmoji, getLevelBadge } from '../../systems/pokemon/constants.js';
 export default {
   name: 'catch',
   aliases: ['c'],
-  category: 'pokemon',
+  category: 'games',
   description: 'Catch a spawned Pokémon. Usage: .catch <name>',
   usage: '<pokemon name>',
   minArgs: 1,
