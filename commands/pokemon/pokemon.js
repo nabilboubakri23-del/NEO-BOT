@@ -12,7 +12,7 @@ import { OWNER_NAME } from '../../config/config.js';
 export default {
   name: 'pokemon',
   aliases: ['pkmn', 'pk'],
-  category: 'pokemon',
+  category: 'games',
   description: 'Pokemon commands. Usage: .pokemon list | .pokemon details <name> [@user] | .pokemon sell <cost> <name> | .pokemon buy @user <name>',
   usage: 'list|details|sell|buy [args...]',
   scope: 'group',
@@ -424,26 +424,23 @@ async function handleBuy(sock, message, args, userKey, ctx) {
 
   const sellerJid = mentions[0];
   const sellerKey = personKey({ key: sellerJid.split('@')[0] }) || sellerJid;
-  const sellerName = sellerJid.split('@')[0];
 
   const result = await pokemonStore.buyPokemon(userKey, sellerKey, pokemonName);
 
   if (!result.success) {
     const reasonMessages = {
-      buy_self: '❌ *Error:* You cannot buy your own Pokémon!',
-      listing_not_found: `❌ *Error:* *${sellerName}* does not have a listing for *${pokemonName}*!`,
-      insufficient_coins: `❌ *Error:* Insufficient PokéCoins!\n💰 *Listing Price:* ${result.basePrice.toLocaleString()} PokéCoins\n${result.taxAmount > 0 ? `🏛️ *Tax (18%):* +${result.taxAmount.toLocaleString()} PokéCoins\n` : ''}💰 *Total Cost:* ${result.needed.toLocaleString()} PokéCoins\n👛 *You Have:* ${result.have.toLocaleString()} PokéCoins`,
-      pokemon_not_found: '❌ *Error:* The Pokémon entry is no longer available.'
+      not_listed: `❌ *Error:* *${pokemonName}* is not listed for sale by that trainer!`,
+      insufficient_funds: `❌ *Error:* You need more PokéCoins to buy this Pokémon!`,
+      self_buy: `❌ *Error:* You cannot buy your own listing!`
     };
-    return message.reply(box('Purchase Failed', [reasonMessages[result.reason] || `❌ *Error:* Transaction failed.`]));
+    return message.reply(box('Buy Failed', [reasonMessages[result.reason] || `❌ *Error:* Could not complete the purchase.`]));
   }
 
-  const taxLine = result.taxAmount > 0 ? `🏛️ *Tax (18%):* +${result.taxAmount.toLocaleString()} PokéCoins\n` : '';
-  return message.reply(box('MARKETPLACE PURCHASE', [
-    `🎉 Successfully bought *${result.pokemonName}* (Lv.${result.level}) from *${sellerName}*!`,
-    `💰 *Listing Price:* ${result.basePrice.toLocaleString()} PokéCoins`,
-    taxLine.trim(),
-    `💰 *Total Paid:* ${result.totalCost.toLocaleString()} PokéCoins`,
-    `✨ _It has been added to your collection!_`
+  return message.reply(box('PURCHASE COMPLETE', [
+    `✅ You bought *${result.pokemonName}* (Lv.${result.level})!`,
+    `💰 *Paid:* ${result.price.toLocaleString()} PokéCoins`,
+    `🏛️ *Tax:* ${result.tax.toLocaleString()} PokéCoins`,
+    `💲 *Total:* ${result.total.toLocaleString()} PokéCoins`,
+    `📦 The Pokémon is now in your Pokédex.`
   ]));
 }
