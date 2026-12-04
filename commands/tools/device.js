@@ -1,6 +1,6 @@
 // src/commands/tools/device.js
-// الأمر: .device [@mention | number | lid | (reply)]
-// كشف نوع الجهاز + نوع الرسالة التي فُحص منها
+// Command: .device [@mention | number | lid | (reply)]
+// Detects guessed device type (android/ios/web/desktop/unknown) from message ID.
 
 import { getDevice } from 'baileys';
 import config from '../../config/config.js';
@@ -13,7 +13,7 @@ const CMD = `${P}device`;
 const panel = (title, lines) => box(title, lines);
 
 // ============================================================
-// تحميل نظام الهوية بأمان (نفس النمط المجرّب)
+// Safe identity module loader
 // ============================================================
 let identityModule = null;
 
@@ -44,7 +44,7 @@ async function loadIdentityModule() {
                 identityModule = { resolveIdentity, resolveMessageTarget };
                 return identityModule;
             }
-        } catch { /* next */ }
+        } catch { /* try next */ }
     }
     log.warn('identity module not found — using internal fallback');
     identityModule = { resolveIdentity: null, resolveMessageTarget: null };
@@ -52,7 +52,7 @@ async function loadIdentityModule() {
 }
 
 // ============================================================
-// أدوات استخراج
+// Helpers
 // ============================================================
 function getChatJid(message) {
     return (
@@ -86,38 +86,37 @@ function getQuotedStanzaId(message) {
 }
 
 // ============================================================
-// نوع الرسالة (يُستخرج من الرسالة المقتبسة أو من آخر رسالة للهدف)
+// Message type labels
 // ============================================================
 const MESSAGE_TYPE_LABELS = {
-    conversation: 'نص 📝',
-    extendedTextMessage: 'نص 📝',
-    imageMessage: 'صورة 🖼️',
-    videoMessage: 'فيديو 🎥',
-    audioMessage: 'صوت/فويس 🎙️',
-    stickerMessage: 'ملصق 🎨',
-    documentMessage: 'مستند 📄',
-    contactMessage: 'جهة اتصال 👤',
-    contactsArrayMessage: 'جهات اتصال 👥',
-    locationMessage: 'موقع 📍',
-    liveLocationMessage: 'موقع مباشر 🛰️',
-    pollCreationMessage: 'استطلاع 📊',
-    pollCreationMessageV2: 'استطلاع 📊',
-    pollCreationMessageV3: 'استطلاع 📊',
-    reactionMessage: 'تفاعل 😀',
-    protocolMessage: 'نظام ⚙️',
-    viewOnceMessage: 'عرض مرة واحدة 👁️',
-    viewOnceMessageV2: 'عرض مرة واحدة 👁️',
-    ephemeralMessage: 'مؤقت ⏳',
-    buttonsMessage: 'أزرار 🔘',
-    templateMessage: 'قالب 📋',
-    listMessage: 'قائمة 📋',
-    interactiveMessage: 'تفاعلي 💬',
+    conversation: 'Text 📝',
+    extendedTextMessage: 'Text 📝',
+    imageMessage: 'Image 🖼️',
+    videoMessage: 'Video 🎥',
+    audioMessage: 'Audio/Voice 🎙️',
+    stickerMessage: 'Sticker 🎨',
+    documentMessage: 'Document 📄',
+    contactMessage: 'Contact 👤',
+    contactsArrayMessage: 'Contacts 👥',
+    locationMessage: 'Location 📍',
+    liveLocationMessage: 'Live Location 🛰️',
+    pollCreationMessage: 'Poll 📊',
+    pollCreationMessageV2: 'Poll 📊',
+    pollCreationMessageV3: 'Poll 📊',
+    reactionMessage: 'Reaction 😀',
+    protocolMessage: 'System ⚙️',
+    viewOnceMessage: 'View Once 👁️',
+    viewOnceMessageV2: 'View Once 👁️',
+    ephemeralMessage: 'Ephemeral ⏳',
+    buttonsMessage: 'Buttons 🔘',
+    templateMessage: 'Template 📋',
+    listMessage: 'List 📋',
+    interactiveMessage: 'Interactive 💬',
 };
 
 function detectMessageType(rawMsg) {
-    if (!rawMsg || typeof rawMsg !== 'object') return 'غير معروف ❓';
+    if (!rawMsg || typeof rawMsg !== 'object') return 'Unknown ❓';
 
-    // كشف الرسائل الملتفة
     const inner =
         rawMsg.viewOnceMessage?.message ||
         rawMsg.viewOnceMessageV2?.message ||
@@ -129,16 +128,15 @@ function detectMessageType(rawMsg) {
         if (MESSAGE_TYPE_LABELS[key]) return MESSAGE_TYPE_LABELS[key];
     }
 
-    // لو فيه رد داخل الرسالة
     if (inner.extendedTextMessage?.contextInfo?.quotedMessage) {
-        return 'رد على رسالة ↩️ (نص)';
+        return 'Reply ↩️ (Text)';
     }
 
-    return 'غير معروف ❓';
+    return 'Unknown ❓';
 }
 
 // ============================================================
-// البحث عن آخر رسالة للهدف + استخراج stanzaId ونوعها
+// Find latest message for target
 // ============================================================
 function findLatestMessageForTarget(sock, chatJid, targetIdentity, fallbackJid) {
     const store = sock?.store || sock?.authState?.store;
@@ -191,17 +189,17 @@ function findLatestMessageForTarget(sock, chatJid, targetIdentity, fallbackJid) 
 }
 
 // ============================================================
-// تنسيق اسم الجهاز
+// Device label (DO NOT overclaim — getDevice only guesses)
 // ============================================================
 function formatDeviceLabel(rawDevice) {
     const d = String(rawDevice || 'unknown').toLowerCase();
     switch (d) {
-        case 'android': return '📱 Android (أندرويد)';
-        case 'ios':     return '🍎 iPhone / iOS (آيفون)';
-        case 'web':     return '🌐 WhatsApp Web (متصفح ويب)';
-        case 'desktop': return '💻 WhatsApp Desktop (كمبيوتر)';
-        case 'smb':     return '🏢 SMB (تطبيق أعمال)';
-        default:        return `❓ Unknown / غير محدد (${rawDevice || 'unknown'})`;
+        case 'android': return '📱 Android (guessed)';
+        case 'ios':     return '🍎 iPhone / iOS (guessed)';
+        case 'web':     return '🌐 WhatsApp Web (guessed)';
+        case 'desktop': return '💻 WhatsApp Desktop (guessed)';
+        case 'smb':     return '🏢 SMB / Business (guessed)';
+        default:        return `❓ Unknown (${rawDevice || 'unknown'})`;
     }
 }
 
@@ -215,13 +213,13 @@ async function safeReply(sock, message, chatJid, text) {
 }
 
 // ============================================================
-// الأمر
+// Command
 // ============================================================
 export default {
     name: 'device',
     aliases: ['dvc', 'os', 'platform', 'devicetype'],
     category: 'tools',
-    description: 'كشف نوع جهاز الطرف الآخر + نوع رسالته.',
+    description: 'Guess the device type of a target from their message ID.',
     usage: '[@mention | number | lid | (reply)]',
     permission: 'owner',
 
@@ -231,10 +229,12 @@ export default {
 
         if (!args.length || args[0] === 'help' || args[0] === '-h') {
             return safeReply(sock, message, chatJid, panel('DEVICE HELP', [
-                `${CMD}            (بالرد على رسالة)`,
-                `${CMD} @user      (بالمنشن)`,
-                `${CMD} 2126xxxxxx (بالرقم)`,
-                `${CMD} 123456...  (بـ LID)`,
+                `${CMD}            (reply to a message)`,
+                `${CMD} @user      (mention)`,
+                `${CMD} 2126xxxxxx (phone number)`,
+                `${CMD} 123456...  (LID)`,
+                '',
+                'Note: device type is a guess based on message ID.',
             ]));
         }
 
@@ -247,9 +247,9 @@ export default {
         let targetJid = null;
         let stanzaId = null;
         let sourceMode = 'reply';
-        let quotedRawMessage = null;  // ← الرسالة نفسها (لفحص النوع)
+        let quotedRawMessage = null;
 
-        // ===== 1) تحديد الهدف من منشن/رقم/LID =====
+        // 1) Resolve target from mention/number/LID
         if (mentionedJid || firstArg) {
             sourceMode = mentionedJid ? 'mention' : 'arg';
 
@@ -282,7 +282,6 @@ export default {
 
             targetJid = targetIdentity?.pnJid || targetIdentity?.jid || mentionedJid || null;
 
-            // البحث في المخزن عن رسالة أخيرة للهدف
             const found = findLatestMessageForTarget(sock, chatJid, targetIdentity, targetJid);
             if (found) {
                 stanzaId = found.id;
@@ -290,14 +289,13 @@ export default {
             }
         }
 
-        // ===== 2) الاعتماد على الرد =====
+        // 2) Fall back to reply
         if (!stanzaId) {
             const quotedId = getQuotedStanzaId(message);
             if (quotedId) {
                 stanzaId = quotedId;
                 sourceMode = 'reply';
 
-                // نجلب محتوى الرسالة المقتبسة لفحص نوعها
                 quotedRawMessage =
                     contextInfo?.quotedMessage ||
                     message?.quoted?.message ||
@@ -323,15 +321,15 @@ export default {
 
         if (!stanzaId) {
             return safeReply(sock, message, chatJid, panel('DEVICE DETECTOR', [
-                'لم يتم العثور على رسالة لفحص معرفها (stanzaId).',
+                'No message ID found to inspect (stanzaId).',
                 '',
-                'الحل:',
-                '• ردّ مباشرة على رسالة الشخص، أو',
-                '• استخدم منشن/رقم شخص أرسل رسالة حديثاً.',
+                'Try:',
+                '• Reply directly to a message from that person, or',
+                '• Mention a number that has sent a recent message.',
             ]));
         }
 
-        // ===== 3) استخراج نوع الجهاز =====
+        // 3) Get guessed device
         let rawDevice = 'unknown';
         try {
             rawDevice = getDevice(stanzaId) || 'unknown';
@@ -339,14 +337,14 @@ export default {
             log.warn({ err: err.message, stanzaId }, 'getDevice failed');
         }
 
-        // ===== 4) استخراج نوع الرسالة =====
+        // 4) Detect message type
         const messageType = detectMessageType(quotedRawMessage);
 
-        // ===== 5) بناء الرد =====
+        // 5) Build reply
         const displayTarget =
             targetIdentity?.number ||
             targetIdentity?.lid ||
-            (targetJid ? targetJid.split('@')[0] : 'غير معروف');
+            (targetJid ? targetJid.split('@')[0] : 'Unknown');
 
         const lines = [
             `Mode: ${sourceMode}`,
@@ -356,6 +354,8 @@ export default {
             `Device: ${formatDeviceLabel(rawDevice)}`,
             `Message Type: ${messageType}`,
             `Message ID: ${stanzaId}`,
+            '',
+            'Device is a guess from message ID, not real hardware info.',
         ];
 
         log.info(
