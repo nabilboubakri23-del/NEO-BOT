@@ -6,7 +6,8 @@ import {
   buyItem,
   getMarketCatalog,
   getOmegaMarketCatalog,
-  ensureAccount
+  ensureAccount,
+  ensureMarketReady
 } from '../../systems/economy/economyStore.js';
 import { box, usage } from '../../utils/formatter.js';
 
@@ -21,6 +22,7 @@ export default {
     const who = senderOf(message);
     ensureAccount(who, message.pushName);
     const userKey = personKey(who);
+    await ensureMarketReady();
 
     const sub = (args[0] || '').toLowerCase();
 
@@ -30,7 +32,6 @@ export default {
         return message.reply(usage(this, ctx.prefix, 'Specify an item to buy.'));
       }
 
-      // Optional qty at the end
       let qty = 1;
       const parts = itemQuery.split(/\s+/);
       const last = parts[parts.length - 1];
@@ -40,7 +41,6 @@ export default {
         itemName = parts.slice(0, -1).join(' ');
       }
 
-      // Resolve catalog key
       const catalog = { ...getMarketCatalog(), ...getOmegaMarketCatalog() };
       let itemKey = null;
       const q = itemName.toLowerCase();
@@ -80,7 +80,6 @@ export default {
       ]));
     }
 
-    // Catalog view
     const market = getMarketCatalog();
     const omega = getOmegaMarketCatalog();
 
