@@ -28,10 +28,22 @@ import governor from '../systems/antiban/index.js';
 const log = child('messages');
 
 const BOOT_TIME = Math.floor(Date.now() / 1000);
-const MAX_AGE_SECONDS = 60; // ignore backlog delivered after downtime
+const MAX_AGE_SECONDS = 60;
 
-// Kept here so existing imports keep working; the logic lives in systems/security/dedupe.js.
+// Kept here so existing imports keep working
 export { rememberOwnMessage };
+
+// FIXED: Initialize battle message sender
+battleManager.setBattleMessageSender(async (groupId, text) => {
+    try {
+        const sock = globalThis.neoBotSock;
+        if (sock) {
+            await sock.sendMessage(groupId, { text });
+        }
+    } catch (err) {
+        log.error(`Battle message send failed: ${err?.message || err}`);
+    }
+});
 
 const extractText = (content, type) => {
     switch (type) {
@@ -44,10 +56,6 @@ const extractText = (content, type) => {
     }
 };
 
-/**
- * Text a message carries outside its body: poll question and options, event details,
- * location name, document file name, contact names. Scanned by moderation only.
- */
 const extractExtraText = (content, type) => {
     const c = content[type] || {};
     switch (type) {
@@ -67,7 +75,6 @@ const extractExtraText = (content, type) => {
     }
 };
 
-/** Returns the selected id of an interactive response, or null. */
 const extractSelection = (content, type) => {
     switch (type) {
         case 'interactiveResponseMessage': {
@@ -91,7 +98,6 @@ const MEDIA_TYPES = {
     documentMessage: 'document', stickerMessage: 'sticker'
 };
 
-/** Normalizes a raw Baileys message into a NEO BOT message object. */
 const serialize = (sock, raw) => {
     const content = unwrapContent(raw.message);
     if (!content) return null;
@@ -101,7 +107,6 @@ const serialize = (sock, raw) => {
     const chat = raw.key.remoteJid;
     const isGroup = isJidGroup(chat);
     const sender = jidNormalizedUser(isGroup ? raw.key.participant : chat);
-    // v7 may address users by LID; the *Alt fields carry the phone-number JID when known.
     const senderPn = jidNormalizedUser(isGroup ? raw.key.participantAlt || raw.key.participant : raw.key.remoteJidAlt || chat);
 
     let mediaType = MEDIA_TYPES[type] || null;
@@ -116,7 +121,6 @@ const serialize = (sock, raw) => {
               message: context.quotedMessage,
               type: getContentType(context.quotedMessage),
               text: (extractText(context.quotedMessage, getContentType(context.quotedMessage)) || '').trim(),
-              // Key of the replied message: lets commands delete it or download its media.
               key: {
                   remoteJid: chat,
                   id: context.stanzaId,
@@ -155,13 +159,8 @@ const serialize = (sock, raw) => {
     return message;
 };
 
-const EDIT_TYPE = 14; // proto.Message.ProtocolMessage.Type.MESSAGE_EDIT
+const EDIT_TYPE = 14;
 
-/**
- * An edit arrives as a protocolMessage pointing at the original message. Returns a
- * normal message object holding the NEW content and the ORIGINAL key (so moderation
- * deletes the edited message itself), or null when this is not an edit.
- */
 const serializeEdit = (sock, raw) => {
     const content = normalizeMessageContent(raw.message);
     const proto = content?.protocolMessage;
@@ -177,9 +176,6 @@ const serializeEdit = (sock, raw) => {
     return message;
 };
 
-/**
- * Normalize sender PN/LID pairs through the central Baileys identity resolver.
- */
 const resolvePhoneNumber = async (sock, message) => {
     const alt = message.isGroup ? message.raw.key.participantAlt : message.raw.key.remoteJidAlt;
     const identity = await resolveIdentity(sock, {
@@ -195,10 +191,6 @@ const resolvePhoneNumber = async (sock, message) => {
     message.username = identity.username;
 };
 
-/**
- * Build and send a wild Pokemon spawn announcement to a group.
- * Marks the spawn as sent so the anti-snipe grace period starts.
- */
 const announcePokemonSpawn = async (sock, groupId, spawn) => {
     if (!spawn?.name) return;
 
@@ -230,7 +222,6 @@ const announcePokemonSpawn = async (sock, groupId, spawn) => {
         }
         pokemonStore.markSpawnSent(groupId);
     } catch (err) {
-        // Fallback to text-only if image URL fails
         log.warn(`Pokemon spawn image failed for ${groupId}: ${err?.message || err}`);
         try {
             await sock.sendMessage(groupId, { text: spawnText });
@@ -241,31 +232,25 @@ const announcePokemonSpawn = async (sock, groupId, spawn) => {
     }
 };
 
-/**
- * messages.upsert entry point.
- * Incoming → serialize → filter → command / interaction detection → commandHandler.
- */
 export const handleUpsert = async (sock, { messages, type }) => {
-    if (type !== 'notify') return; // only fresh incoming notifications
+    if (type !== 'notify') return;
+
+    // FIXED: Store sock reference for battle messages
+    globalThis.neoBotSock = sock;
 
     for (const raw of messages) {
         try {
             if (!raw?.message || !raw.key?.remoteJid) continue;
-            // The linked account's own messages (e.g. the owner typing in "Message yourself")
-            // are accepted, but never the bot's own replies.
             if (raw.key.fromMe && isOwnMessage(raw.key.id)) continue;
             const jid = raw.key.remoteJid;
             if (isJidStatusBroadcast(jid) || isJidBroadcast(jid)) continue;
-            // Channels: only the owner's own command posts (e.g. ".jid" in your channel) are handled.
             if (isJidNewsletter(jid) && !raw.key.fromMe) continue;
             if (isDuplicate(raw.key.id)) continue;
-            governor.noteInbound(jid); // this chat wrote to us: replies are not cold messages
+            governor.noteInbound(jid);
 
             const ts = Number(raw.messageTimestamp || 0);
             if (ts && ts < BOOT_TIME - MAX_AGE_SECONDS) continue;
 
-            // Edited messages are re-checked by moderation (plugins listen on 'message:edit'),
-            // but never run commands or count as new activity.
             const edit = serializeEdit(sock, raw);
             if (edit) {
                 await resolvePhoneNumber(sock, edit);
@@ -282,16 +267,12 @@ export const handleUpsert = async (sock, { messages, type }) => {
             countMessage();
             if (!message.fromMe && getSetting('autoRead')) sock.readMessages?.([raw.key]).catch(() => {});
 
-            // Plugins see every message (auto-reply, anti-link, counters...).
-            // A hook returning false stops the message from being routed further.
             if (!message.fromMe && !(await events.barrier('message', { sock, message }))) continue;
 
-            // Pokemon auto-spawn: every SPAWN_INTERVAL group messages (non-commands)
             if (!message.fromMe && message.isGroup && !message.text.startsWith(config.bot.prefix)) {
                 try {
                     const spawn = await pokemonStore.countMessage(message.chat);
                     if (spawn) {
-                        // Fire-and-forget so we don't block the rest of message routing
                         announcePokemonSpawn(sock, message.chat, spawn).catch((e) => {
                             log.error(`Pokemon spawn announce error: ${e?.message || e}`);
                         });
@@ -303,7 +284,6 @@ export const handleUpsert = async (sock, { messages, type }) => {
 
             const isCommand = message.text.startsWith(config.bot.prefix);
             if (message.fromMe && !message.selectionId && !isCommand) {
-                // The linked account's own chat messages (e.g. auto-react in owner mode); never routed.
                 await events.emit('message:self', { sock, message });
                 continue;
             }
@@ -313,28 +293,15 @@ export const handleUpsert = async (sock, { messages, type }) => {
             } else if (isCommand) {
                 await commandHandler.handleCommand(sock, message);
             } else if (!message.fromMe) {
-                // Check for battle input (-attack, -defence)
+                // FIXED: Check for battle input (.attack, .defence)
                 if (message.isGroup && message.text) {
                     const battleResult = battleManager.handleBattleInput(message.chat, message.sender, message.text);
-                    if (battleResult.handled) {
-                        // Battle input consumed, process the turn
-                        battleResult.resultPromise.then(async (result) => {
-                            if (result.statusText) {
-                                await sock.sendMessage(message.chat, { text: result.statusText });
-                            }
-                            // If battle is still ongoing, send the prompt for the next player
-                            if (!result.ended && result._nextPromptPromise) {
-                                const nextPrompt = await result._nextPromptPromise;
-                                if (nextPrompt.promptText) {
-                                    await sock.sendMessage(message.chat, { text: nextPrompt.promptText });
-                                }
-                            }
-                        }).catch(err => console.error('[Battle] Error processing turn:', err));
-                    } else {
-                        trackMessage(message); // activity stats; commands are tracked by the engine
+                    if (!battleResult.handled) {
+                        trackMessage(message);
                     }
+                    // If handled, the battle cycle continues via battleManager's internal loop
                 } else {
-                    trackMessage(message); // activity stats; commands are tracked by the engine
+                    trackMessage(message);
                 }
             }
         } catch (error) {
