@@ -1,6 +1,7 @@
 /**
  * Fight command - Battle other trainers
- * Ported from Kitsune's commands/pokemon/fight.js
+ * FIXED: findBestPokemon now uses getPokemonDetails, runBattleLoop removed
+ * (battle loop is fully handled by battleManager + messageHandler)
  */
 
 import { personKey } from '../../utils/targets.js';
@@ -115,25 +116,29 @@ function samePerson(key1, key2) {
   return key1 === key2;
 }
 
+/**
+ * FIXED: Use getPokemonDetails() which returns full entries array,
+ * instead of getUserPokedex() which returns aggregated data without entries.
+ */
 async function findBestPokemon(userKey, pokemonName) {
-  const dex = await pokemonStore.getUserPokedex(userKey);
-  const entry = dex.find(p => p.name.toLowerCase() === pokemonName.toLowerCase());
-  if (!entry) return null;
+  const details = await pokemonStore.getPokemonDetails(userKey, pokemonName);
+  if (!details || !details.entries || details.entries.length === 0) return null;
 
   // Get the highest level entry
-  const bestEntry = entry.entries.sort((a, b) => b.level - a.level)[0];
-  const staticData = pokemonStore.getStaticData(pokemonName);
+  const bestEntry = details.entries.reduce((best, e) => 
+    (e.level || 1) > (best.level || 1) ? e : best
+  , details.entries[0]);
 
   return {
-    name: entry.name,
-    level: bestEntry.level,
-    types: staticData?.types || [],
-    hp: staticData?.hp || '??',
-    attacks: staticData?.attacks || [],
-    abilities: staticData?.abilities || [],
-    baseStats: staticData?.baseStats || null,
-    dexId: staticData?.id || 0,
-    pokemonName: entry.name
+    name: details.name,
+    level: bestEntry.level || details.bestLevel || 1,
+    types: details.types || [],
+    hp: details.hp || '??',
+    attacks: details.attacks || [],
+    abilities: details.abilities || [],
+    baseStats: details.baseStats || null,
+    dexId: details.dexId || 0,
+    pokemonName: details.name
   };
 }
 
@@ -187,6 +192,7 @@ async function handleAccept(sock, message, args, acceptorKey, acceptorName, ctx)
     types: challenge.challengerPokemon.types,
     hp: challenge.challengerPokemon.hp,
     attacks: challenge.challengerPokemon.attacks,
+    baseStats: challenge.challengerPokemon.baseStats,
     maxHp: calculateMaxHp(challenge.challengerPokemon)
   };
 
@@ -198,6 +204,7 @@ async function handleAccept(sock, message, args, acceptorKey, acceptorName, ctx)
     types: acceptorPokemon.types,
     hp: acceptorPokemon.hp,
     attacks: acceptorPokemon.attacks,
+    baseStats: acceptorPokemon.baseStats,
     maxHp: calculateMaxHp(acceptorPokemon)
   };
 
@@ -207,12 +214,11 @@ async function handleAccept(sock, message, args, acceptorKey, acceptorName, ctx)
   const statusText = battleManager.formatBattleStatus(battle);
   await message.reply(statusText);
 
-  // Send prompt for first player
-  const promptText = battleManager.formatBattlePrompt(battle);
-  await message.reply(promptText);
-
-  // Start the battle loop
-  await runBattleLoop(sock, message.chat, battle);
+  // Request first input and send prompt
+  const promptResult = await battleManager.requestInput(battle, battle.turn);
+  if (promptResult && promptResult.promptText) {
+    await message.reply(promptResult.promptText);
+  }
 }
 
 function calculateMaxHp(pokemon) {
@@ -241,29 +247,6 @@ async function handleForfeit(sock, message, groupId, userKey, ctx) {
     `🏳️ *${loser.name}* forfeited the battle!`,
     `🏆 *${winner.name}* wins by default!`
   ]));
-}
-
-async function runBattleLoop(sock, groupId, battle) {
-  while (true) {
-    const currentFighter = battle.turn === 1 ? battle.fighter1 : battle.fighter2;
-    const fighterNum = battle.turn;
-
-    // Wait for input (handled by handleBattleInput in message handler)
-    // We need to set up a promise that resolves when input is received
-    await new Promise((resolve) => {
-      const checkInput = () => {
-        // The actual input handling is done in messageHandler
-        // This is a placeholder - the real implementation needs
-        // integration with the message handler
-        setTimeout(checkInput, 1000);
-      };
-      checkInput();
-    });
-
-    // Process turn (this would be called from message handler)
-    // For now, we'll just show the prompt
-    break;
-  }
 }
 
 function showHelp(message) {
