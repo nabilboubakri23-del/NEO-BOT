@@ -11,6 +11,7 @@
 
 import { getContentType, jidNormalizedUser } from 'baileys';
 import config from '../../config/config.js';
+import { circularThumb, thumbMime } from './circleThumb.js';
 
 const PIC_TTL_MS = 60 * 60 * 1000;
 const PIC_MAX = 200;
@@ -21,6 +22,18 @@ const NAME_MAX = 24;
 const picCache = new Map(); // jid -> { buf: Buffer|null, at }
 
 const isJpeg = (buf) => Buffer.isBuffer(buf) && buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8;
+
+// Circular crop of a thumbnail; the square original if processing fails.
+const roundCache = new WeakMap(); // source buffer -> circular result (default thumbs are reused)
+const round = (buf) => {
+    if (!buf) return buf;
+    let out = roundCache.get(buf);
+    if (!out) {
+        out = circularThumb(buf);
+        roundCache.set(buf, out);
+    }
+    return out;
+};
 
 // ---------- incoming message type ----------
 const TYPE_LABELS = {
@@ -150,7 +163,7 @@ const fetchPicture = async (sock, jid) => {
     const res = await fetch(url, { signal: AbortSignal.timeout(PIC_TIMEOUT_MS) });
     if (!res.ok) return null;
     const buf = Buffer.from(await res.arrayBuffer());
-    return buf.length && buf.length <= PIC_MAX_BYTES && isJpeg(buf) ? buf : null;
+    return buf.length && buf.length <= PIC_MAX_BYTES && isJpeg(buf) ? round(buf) : null;
 };
 
 const profileThumb = async (sock, jid) => {
@@ -174,7 +187,7 @@ const defaultThumb = async () => {
         const { randomThumb } = await import('./thumbnailCard.js');
         for (let i = 0; i < 6; i++) {
             const buf = randomThumb();
-            if (isJpeg(buf)) return buf;
+            if (isJpeg(buf)) return round(buf);
         }
     } catch {
         /* ignore */
@@ -260,7 +273,7 @@ export const cardQuotedMessage = (card) => {
     if (card.thumb) {
         return {
             imageMessage: {
-                mimetype: 'image/jpeg',
+                mimetype: thumbMime(card.thumb),
                 caption: card.caption,
                 jpegThumbnail: card.thumb,
                 height: 96,
