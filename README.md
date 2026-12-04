@@ -60,7 +60,7 @@ Alternatively set `AUTH_METHOD=qr` or `AUTH_METHOD=phone` + `PAIRING_NUMBER`.
 | `.jid [group/channel link]` (aliases gid, cid) | 👤 public | Group or channel ID: run it in a group, in your own channel, with an invite/channel link, or replying to a post forwarded from a channel. |
 | `.settings [set/reset/info]` | 👑 owner+ | Change bot settings from WhatsApp. |
 | `.ban / .unban / .banlist` | 🛡️ moderator+ | Banned users are ignored everywhere (only users below your rank). |
-| `.owner` | 👑 owner+ (add/del: 🔱 creator) | Manage owners (data/owners.json); `.owner claim` on first setup. |
+| `.powers` (alias: `.owner`) | 👑 owner+ (Creator appointment: linked bot account only) | Secure rank administration: Owners can grant/revoke ranks up to Owner; only the linked bot account can appoint/remove the second Creator (max 2 total). |
 | `.dev` | 👑 owner+ | Remote developer console. |
 | `.kick / .promote / .demote` | group admins (bot must be admin) | Manage one member; ranked members are protected from lower ranks. |
 | `.tagall [message]` | group admins | Mention every member. |
