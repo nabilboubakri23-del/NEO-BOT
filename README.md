@@ -1,6 +1,6 @@
 # NEO BOT
 
-> **Version:** the one source is `package.json` (`config.bot.version` reads it; menus, stats, logs and the built-in plugins all show it). Section titles like "(v1.4.0)" below only mark the release a feature arrived in.
+> **Current release: v1.26.0.** The single source of truth is `package.json`; `config.bot.version`, menus, stats, logs and built-in plugin versions read from it. Older section labels (for example `v1.4.0`) identify when a feature was introduced, not the current bot version.
 
 Modular WhatsApp bot. Phase 1: connection, dual authentication, encrypted sessions,
 auto-reconnect, message handling, real interactive list menu, `.menu` and `.ping`.
