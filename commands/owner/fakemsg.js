@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import config from '../../config/config.js';
 import { child } from '../../core/logger.js';
 import { box } from '../../utils/formatter.js';
+import resolveIdentity, { resolveMessageTarget } from '../../utils/identity.js';
 
 const log = child('fake');
 const P = config.bot.prefix;
@@ -112,9 +113,6 @@ async function resolveLidToPn(sock, lidJid) {
         }
     }
 
-    // 4) ctx / message — أحياناً البوت يمرّر معلومات المشارك
-    // (نتركها مفتوحة للمرور عبر resolveContactInfo إن أردت)
-
     return null;
 }
 
@@ -147,23 +145,36 @@ async function resolveContactInfo(sock, jid) {
 }
 
 // ============================================================
-// اختيار أفضل JID للعرض
+// اختيار أفضل JID للعرض (يستفيد من نظام الهوية + البحث الاحتياطي)
 // ============================================================
-async function pickDisplayJid(sock, originalJid) {
+async function pickDisplayJid(sock, originalJid, identity = null) {
     const info = await resolveContactInfo(sock, originalJid);
+    const resolvedPn = identity?.number || info?.pn || null;
+    const resolvedLid = identity?.lidJid || (originalJid.endsWith('@lid') ? originalJid : null);
 
-    if (originalJid.endsWith('@lid') && info?.pn) {
+    if (originalJid.endsWith('@lid') && resolvedPn) {
         return {
-            jid: `${info.pn}@s.whatsapp.net`,
-            info,
-            originalLid: originalJid,
+            jid: `${resolvedPn}@s.whatsapp.net`,
+            info: { ...(info || {}), pn: resolvedPn },
+            originalLid: resolvedLid || originalJid,
+            username: identity?.username || null,
+        };
+    }
+
+    if (identity?.pnJid) {
+        return {
+            jid: identity.pnJid,
+            info: { ...(info || {}), pn: resolvedPn },
+            originalLid: resolvedLid,
+            username: identity?.username || null,
         };
     }
 
     return {
         jid: originalJid,
-        info,
-        originalLid: originalJid.endsWith('@lid') ? originalJid : null,
+        info: info ? { ...info, pn: resolvedPn } : (resolvedPn ? { name: null, pushName: null, pn: resolvedPn } : null),
+        originalLid: resolvedLid,
+        username: identity?.username || null,
     };
 }
 
@@ -275,24 +286,41 @@ export default {
         const isGroup = chatJid.endsWith('@g.us');
 
         let targetJid = null;
+        let identity = null;
         let fakeText = leftPart;
 
-        if (mentionedJid) {
+        // 1) محاولة التحديد عبر نظام الهوية الجديد (منشن، يوزر، رقم/JID، أو رد)
+        const firstWord = fakeText.split(/\s+/)[0] || '';
+        const targetFromIdentity = await resolveMessageTarget(sock, message, firstWord);
+
+        if (targetFromIdentity?.jid) {
+            identity = targetFromIdentity;
+            targetJid = targetFromIdentity.jid;
+
+            if (mentionedJid || /^@?[a-z0-9._-]+(?:@(?:s\.whatsapp\.net|c\.us|lid))?$/i.test(firstWord)) {
+                fakeText = fakeText.replace(/^@?[a-z0-9._-]+(?:@(?:s\.whatsapp\.net|c\.us|lid))?\s*/i, '').trim();
+                fakeText = fakeText.replace(/@\d+\s*/g, '').trim();
+            }
+        } else if (mentionedJid) {
             targetJid = mentionedJid;
+            identity = await resolveIdentity(sock, targetJid);
             fakeText = fakeText.replace(/@\d+/g, '').trim();
         } else {
-            const firstWord = fakeText.split(/\s+/)[0] || '';
             const cleanNumber = firstWord.replace(/[^0-9]/g, '');
             if (cleanNumber.length >= 10 && cleanNumber.length <= 15) {
                 targetJid = `${cleanNumber}@s.whatsapp.net`;
+                identity = await resolveIdentity(sock, targetJid);
                 fakeText = fakeText.slice(firstWord.length).trim();
             } else if (isLikelyLid(cleanNumber, sock)) {
                 targetJid = `${cleanNumber}@lid`;
+                identity = await resolveIdentity(sock, targetJid);
                 fakeText = fakeText.slice(firstWord.length).trim();
             } else if (quotedParticipant && isGroup) {
                 targetJid = quotedParticipant;
+                identity = await resolveIdentity(sock, targetJid);
             } else if (!isGroup) {
                 targetJid = chatJid;
+                identity = await resolveIdentity(sock, targetJid);
             }
         }
 
@@ -301,17 +329,21 @@ export default {
         if (!replyText) return safeReply(sock, message, chatJid, panel('FAKE', ['Reply text is empty (after `|`).']));
 
         // ===== قرار العرض =====
-        const { jid: displayJid, info, originalLid } = await pickDisplayJid(sock, targetJid);
+        const { jid: displayJid, info, originalLid, username } = await pickDisplayJid(sock, targetJid, identity);
 
-        // إذا لم نجد PN → لا نمرر mentionedJid خام (يسبب +رقم_طويل)
-        // بل نمرر participant فقط
-        const participantForContext = displayJid; // قد يكون @s.whatsapp.net أو @lid
+        const participantForContext = displayJid;
         const mentionList = displayJid.endsWith('@s.whatsapp.net')
-            ? [displayJid]      // آمن: رقم دولي حقيقي
-            : [];               // خطر: @lid خام → لا نضع في mentionedJid
+            ? [displayJid]
+            : [];
 
         log.info(
-            { original: targetJid, display: displayJid, hasPn: !!info?.pn, hasLidMap: !!(originalLid && info?.pn) },
+            {
+                original: targetJid,
+                display: displayJid,
+                username: username || null,
+                hasPn: !!info?.pn,
+                hasLidMap: !!(originalLid && info?.pn),
+            },
             'fake target resolved'
         );
 
