@@ -1,7 +1,7 @@
 // commands/owner/fakemsg.js
-// الأمر: .fakemsg <النص الجديد> [--quote]
-// الصلاحية: owner فما فوق
-// محاولة تعديل رسالة مقتبسة عبر protocolMessage (type 14) أو إرسال اقتباس بديل
+// Command: .fakemsg <new_text> [--quote]
+// Permission: Owner or higher
+// Attempts to edit a quoted message via protocolMessage (type 14) or sends a quote fallback.
 
 import { delay } from 'baileys';
 import config from '../../config/config.js';
@@ -13,6 +13,9 @@ const P = config.bot.prefix;
 const CMD = `${P}fakemsg`;
 const panel = (title, lines) => box(title, lines);
 
+// ============================================================
+// Helpers
+// ============================================================
 function getChatJid(message) {
     return (
         message?.key?.remoteJid ||
@@ -122,11 +125,14 @@ async function cleanupTempMessages(sock, chatJid, ids) {
     );
 }
 
+// ============================================================
+// Command
+// ============================================================
 const fakeMsgCommand = {
     name: 'fakemsg',
     aliases: ['fmsg', 'editfake'],
     category: 'owner',
-    description: 'تجربة تعديل رسالة مقتبسة عبر protocolMessage (type 14) أو اقتباس بديل.',
+    description: 'Attempts to edit a quoted message via protocolMessage (type 14) or uses a quote fallback.',
     usage: '(reply) <newText> [--quote]',
     permission: 'owner',
     enabled: true,
@@ -136,6 +142,7 @@ const fakeMsgCommand = {
         const chatJid = getChatJid(message);
         if (!chatJid) return;
 
+        // Permission guard
         if (ctx?.access && !ctx.access.isOwner && !ctx.access.isCreator && !ctx.access.isRoot) {
             return safeReply(sock, message, chatJid, panel('FAKEMSG', ['Access denied.', 'Owner rank required.']));
         }
@@ -143,32 +150,34 @@ const fakeMsgCommand = {
         const { stanzaId, participant } = getQuotedTarget(message);
         const { text, useQuoteFallback } = parseArgsAndFlags(args);
 
+        // Validate quote target
         if (!stanzaId) {
             return safeReply(
                 sock,
                 message,
                 chatJid,
                 panel('FAKEMSG', [
-                    'رد على رسالة أولاً ثم اكتب النص الجديد.',
-                    `مثال: ${CMD} النص البديل هنا`,
-                    `خيار بديل: ${CMD} النص البديل هنا --quote`,
+                    'Reply to a message first, then provide the new text.',
+                    `Example: ${CMD} This is the replacement text`,
+                    `Fallback mode: ${CMD} This is the replacement text --quote`,
                 ])
             );
         }
 
+        // Validate replacement text
         if (!text) {
             return safeReply(
                 sock,
                 message,
                 chatJid,
                 panel('FAKEMSG', [
-                    'اكتب النص البديل بعد الأمر.',
-                    `مثال: ${CMD} تم تعديل الرسالة`,
+                    'Please provide the replacement text after the command.',
+                    `Example: ${CMD} Message has been edited`,
                 ])
             );
         }
 
-        // وضع الاقتباس البديل إذا طلب المستخدم --quote
+        // ----- Mode 1: Quote fallback (--quote) -----
         if (useQuoteFallback) {
             try {
                 await sock.sendMessage(chatJid, {
@@ -190,11 +199,12 @@ const fakeMsgCommand = {
             }
         }
 
-        // وضع التعديل البروتوكولي (protocolMessage type 14)
+        // ----- Mode 2: Protocol edit (protocolMessage type 14) -----
         let tempId1 = null;
         let tempId2 = null;
 
         try {
+            // Step 1: send an invisible placeholder message
             const res1 = await sock.relayMessage(
                 chatJid,
                 {
@@ -208,9 +218,10 @@ const fakeMsgCommand = {
             tempId1 = extractMessageId(res1);
 
             if (!tempId1) {
-                throw new Error('لم يتم الحصول على معرف رسالة مؤقت صالح (tempId).');
+                throw new Error('Failed to obtain a valid temporary message ID (tempId).');
             }
 
+            // Step 2: send protocolMessage edit targeting the quoted message
             const res2 = await sock.relayMessage(
                 chatJid,
                 {
@@ -233,6 +244,7 @@ const fakeMsgCommand = {
             );
             tempId2 = extractMessageId(res2);
 
+            // Step 3: cleanup temporary messages
             await cleanupTempMessages(sock, chatJid, [tempId1, tempId2]);
             await safeReact(sock, message, chatJid, '✅');
 
@@ -246,7 +258,7 @@ const fakeMsgCommand = {
                 chatJid,
                 panel('FAKEMSG', [
                     `❌ ${err?.message || err}`,
-                    'ملاحظة: التعديل البروتوكولي لرسائل الآخرين قد يُرفض أو يُتجاهل في تحديثات واتساب.',
+                    'Note: Protocol-level edits of other users\' messages may be rejected or ignored in recent WhatsApp updates.',
                 ])
             );
         }
