@@ -1,0 +1,51 @@
+[
+  {
+    "id": "enchanted stardust",
+    "displayName": "Enchanted Stardust",
+    "emoji": "✨",
+    "description": "A radiant cosmic dust that guarantees +10 levels to any Pokémon. No fail chance! Requires Prestige 1+.",
+    "price": 1000,
+    "quantity": 1,
+    "category": "Training",
+    "aliases": ["enchanted stardust", "stardust", "enchantedstardust", "edust"],
+    "guide": "✨ *ITEM GUIDE: ENCHANTED STARDUST* ✨\nRequires Prestige 1+. Guaranteed level boost.",
+    "requiresPrestige": 1
+  },
+  {
+    "id": "enchanted wand",
+    "displayName": "Enchanted Wand",
+    "emoji": "🪄",
+    "description": "A mischievous wand that can block another trainer from catching for 5 spawns! 50% backfire chance. Requires Prestige 1+.",
+    "price": 20000,
+    "quantity": 1,
+    "category": "PvP",
+    "aliases": ["enchanted wand", "wand", "enchantedwand", "ewand"],
+    "guide": "🪄 *ITEM GUIDE: ENCHANTED WAND* 🪄\nRequires Prestige 1+. 50% success / 50% backfire.",
+    "requiresPrestige": 1
+  },
+  {
+    "id": "dirty diaper",
+    "displayName": "Dirty Diaper",
+    "emoji": "💩",
+    "description": "A powerful self-buff! Activate to catch any Pokémon by typing just 'catch' — no name needed! Lasts 20 catches. Stackable! Once per day purchase. Requires Prestige 1+.",
+    "price": 10000,
+    "quantity": 1,
+    "category": "Buff",
+    "aliases": ["dirty diaper", "diaper", "dirtydiaper", "ddiaper"],
+    "guide": "💩 *ITEM GUIDE: DIRTY DIAPER* 💩\nRequires Prestige 1+. 20 catch charges.",
+    "requiresPrestige": 1,
+    "dailyLimit": 1
+  },
+  {
+    "id": "literally karen",
+    "displayName": "Literally Karen",
+    "emoji": "💅",
+    "description": "Removes your catch cooldown for 30 minutes — no skip penalties! Requires Prestige 1+.",
+    "price": 50000,
+    "quantity": 1,
+    "category": "Utility",
+    "aliases": ["literally karen", "karen", "literallykaren", "lkaren"],
+    "guide": "💅 *ITEM GUIDE: LITERALLY KAREN* 💅\nRequires Prestige 1+. 30 min no cooldown.",
+    "requiresPrestige": 1
+  }
+]
