@@ -41,7 +41,7 @@ const MAX_VIDEO_SECONDS = 15;
 export const sticker = {
     name: 'sticker',
     aliases: ['s', 'stiker'],
-    category: 'media',
+    category: 'sticker',
     description: 'Turn an image, GIF or short video into a sticker.',
     usage: '[pack | author]  |  song <name>  |  sound  (send with media or reply to it)',
     examples: ['', 'My Pack | Me', 'song Blinding Lights'],
