@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import { child } from '../../core/logger.js';
+import { cardQuotedMessage } from './fakeQuoteCard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FILE = path.join(__dirname, '../../data/fakeq.json');
@@ -65,13 +66,18 @@ const MSG_TYPES_WITH_CTX = [
     'interactiveMessage'
 ];
 
+// sendMessage payload shapes a reply can have (Baileys applies contextInfo to all of them).
+const SEND_KEYS = ['text', 'image', 'video', 'audio', 'sticker', 'document', 'location', 'contacts', 'poll'];
+
 const newStanzaId = () => '3EB0' + crypto.randomBytes(8).toString('hex').toUpperCase();
 
-function buildDefaultCtx(text) {
+function buildDefaultCtx(text, card) {
     return {
         stanzaId: newStanzaId(),
         participant: WA_PARTICIPANT,
-        quotedMessage: { conversation: text || '' },
+        // The info card (small picture + short lines) when given, otherwise the old plain text quote.
+        // No mentionedJid anywhere: "@Name" in the card is plain text and notifies nobody.
+        quotedMessage: cardQuotedMessage(card) || { conversation: text || '' },
     };
 }
 
@@ -92,15 +98,15 @@ function normalizeCtx(ctx, defaultCtx) {
  * @param {object} content - محتوى الرسالة
  * @param {string} text - النص (لتغذية quotedMessage الافتراضي)
  */
-export function applyFakeQ(content, text = '') {
+export function applyFakeQ(content, text = '', card = null) {
     if (!content || typeof content !== 'object') return content;
     if (content.delete || content.edit || content.react) return content;
     if (!isFakeQEnabled()) return content;
 
-    const defaultCtx = buildDefaultCtx(text);
+    const defaultCtx = buildDefaultCtx(text, card);
 
     // مسار sendMessage
-    if (content.contextInfo !== undefined || content.text !== undefined) {
+    if (content.contextInfo !== undefined || SEND_KEYS.some((k) => content[k] !== undefined)) {
         return { ...content, contextInfo: normalizeCtx(content.contextInfo, defaultCtx) };
     }
 
