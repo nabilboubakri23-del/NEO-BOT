@@ -1,4 +1,4 @@
-// commands/owner/fake.js
+// src/commands/owner/fakemsg.js
 // الأمر: .fake <mention|reply|number> <fakeText> | <yourReply> [--type=...] [--dur=...]
 // الصلاحية: owner فما فوق
 
@@ -6,7 +6,6 @@ import crypto from 'node:crypto';
 import config from '../../config/config.js';
 import { child } from '../../core/logger.js';
 import { box } from '../../utils/formatter.js';
-import resolveIdentity, { resolveMessageTarget } from '../../utils/identity.js';
 
 const log = child('fake');
 const P = config.bot.prefix;
@@ -15,6 +14,52 @@ const panel = (title, lines) => box(title, lines);
 
 const QUOTED_TYPES = new Set(['text', 'image', 'audio', 'video', 'sticker', 'doc']);
 const dummyBytes32 = () => crypto.randomBytes(32);
+
+// ============================================================
+// تحميل آمن لوحدة الهوية (مرة واحدة عند التحميل)
+// ============================================================
+let identityModule = null; // { resolveIdentity, resolveMessageTarget }
+let identitySourcePath = null;
+
+async function loadIdentityModule() {
+    if (identityModule !== null) return identityModule;
+
+    const paths = [
+        '../../../systems/identity/identityResolver.js',
+        '../../systems/identity/identityResolver.js',
+        '../../utils/identity.js',
+        '../../../utils/identity.js',
+    ];
+
+    for (const p of paths) {
+        try {
+            const mod = await import(p);
+            const resolveIdentity =
+                typeof mod?.resolveIdentity === 'function'
+                    ? mod.resolveIdentity
+                    : typeof mod?.default === 'function'
+                      ? mod.default
+                      : null;
+            const resolveMessageTarget =
+                typeof mod?.resolveMessageTarget === 'function'
+                    ? mod.resolveMessageTarget
+                    : null;
+
+            if (resolveIdentity || resolveMessageTarget) {
+                identitySourcePath = p;
+                log.info({ path: p }, 'identity module loaded');
+                identityModule = { resolveIdentity, resolveMessageTarget };
+                return identityModule;
+            }
+        } catch {
+            // جرّب المسار التالي
+        }
+    }
+
+    log.warn('identity module not found — using internal fallback resolution');
+    identityModule = { resolveIdentity: null, resolveMessageTarget: null };
+    return identityModule;
+}
 
 // ============================================================
 // أدوات آمنة
@@ -50,7 +95,6 @@ async function resolveLidToPn(sock, lidJid) {
     const cleanLid = lidJid.includes('@') ? lidJid : `${lidJid}@lid`;
     const lidUser = cleanLid.split('@')[0];
 
-    // 1) signalRepository.lidMapping
     const repo = sock?.signalRepository?.lidMapping;
     if (repo) {
         try {
@@ -73,8 +117,7 @@ async function resolveLidToPn(sock, lidJid) {
         }
     }
 
-    // 2) store.lidMapping
-    const store = sock?.store || sock?.authState?.store;
+    const store = sock?.store || sock?.authState?.store || sock;
     const lm = store?.lidMapping;
     if (lm?.[lidUser]) {
         const digits = String(lm[lidUser]).replace(/[^0-9]/g, '');
@@ -89,7 +132,6 @@ async function resolveLidToPn(sock, lidJid) {
         }
     }
 
-    // 3) contacts
     const contacts = store?.contacts || {};
     for (const [jid, entry] of Object.entries(contacts)) {
         if (!entry || typeof entry !== 'object') continue;
@@ -112,11 +154,8 @@ async function resolveLidToPn(sock, lidJid) {
     return null;
 }
 
-// ============================================================
-// استخراج معلومات جهة الاتصال
-// ============================================================
 async function resolveContactInfo(sock, jid) {
-    const store = sock?.store || sock?.authState?.store;
+    const store = sock?.store || sock?.authState?.store || sock;
     const contacts = store?.contacts || {};
     const pn = jid.endsWith('@lid') ? await resolveLidToPn(sock, jid) : jid.split('@')[0];
     const candidates = [jid];
@@ -135,14 +174,14 @@ async function resolveContactInfo(sock, jid) {
 }
 
 // ============================================================
-// قرار العرض النهائي — مع fallback عند فشل كل المصادر
+// قرار العرض النهائي — مع fallback آمن
 // ============================================================
 async function pickDisplayJid(sock, originalJid, identity = null) {
     const info = await resolveContactInfo(sock, originalJid);
     const resolvedPn = identity?.number || info?.pn || null;
     const resolvedLid = identity?.lidJid || (originalJid.endsWith('@lid') ? originalJid : null);
 
-    // 1) لدينا PN → أفضل حالة
+    // 1) لدينا PN رقمي صالح
     if (resolvedPn && /^[0-9]{7,15}$/.test(resolvedPn)) {
         return {
             jid: `${resolvedPn}@s.whatsapp.net`,
@@ -153,7 +192,7 @@ async function pickDisplayJid(sock, originalJid, identity = null) {
         };
     }
 
-    // 2) identity.pnJid موجود وصالح (ليس @lid)
+    // 2) identity.pnJid موجود وصالح
     if (identity?.pnJid && !identity.pnJid.endsWith('@lid')) {
         return {
             jid: identity.pnJid,
@@ -164,11 +203,10 @@ async function pickDisplayJid(sock, originalJid, identity = null) {
         };
     }
 
-    // 3) ما زلنا على @lid → لا نمرر participant (Fallback آمن)
-    //    هذا يمنع عرض +133509746294907، وبدلاً منه يظهر "واتساب"
+    // 3) @lid بدون PN → participant آمن (يمنع عرض +رقم_طويل)
     if (originalJid.endsWith('@lid')) {
         return {
-            jid: '0@s.whatsapp.net', // ← JID وهمي صالح يمنع عرض الرقم الطويل
+            jid: '0@s.whatsapp.net',
             info,
             originalLid: originalJid,
             username: identity?.username || null,
@@ -219,7 +257,7 @@ function fakeStanzaId() {
 }
 
 function isLikelyLid(num, sock) {
-    const store = sock?.store || sock?.authState?.store;
+    const store = sock?.store || sock?.authState?.store || sock;
     if (store?.contacts) {
         for (const jid of Object.keys(store.contacts)) {
             if (jid.endsWith('@lid') && jid.startsWith(num)) return true;
@@ -252,13 +290,16 @@ async function safeReply(sock, message, chatJid, text) {
 // ============================================================
 export default {
     name: 'fake',
-    aliases: ['fq', 'fakequote', 'fquote'],
+    aliases: ['fq', 'fakequote', 'fquote', 'fakemsg'],
     category: 'owner',
     description: 'تزييف سياق الاقتباس مع دعم وسائط وهمية.',
     usage: '<mention|reply|number> <fakeText> | <yourReply> [--type=...] [--dur=seconds]',
     permission: 'owner',
 
     async execute(sock, message, args, ctx) {
+        // حمّل وحدة الهوية عند أول استدعاء
+        const { resolveIdentity, resolveMessageTarget } = await loadIdentityModule();
+
         const chatJid = safeGetChatJid(message, sock);
         if (!chatJid) { log.error('Cannot resolve chatJid'); return; }
 
@@ -298,9 +339,24 @@ export default {
         let identity = null;
         let fakeText = leftPart;
 
-        // 1) محاولة التحديد عبر نظام الهوية
+        // 1) تحديد عبر resolveMessageTarget (إن وُجد)
         const firstWord = fakeText.split(/\s+/)[0] || '';
-        const targetFromIdentity = await resolveMessageTarget(sock, message, firstWord);
+        let targetFromIdentity = null;
+        if (resolveMessageTarget) {
+            try {
+                targetFromIdentity = await resolveMessageTarget(sock, message, firstWord);
+            } catch (err) {
+                log.debug({ err: err.message }, 'resolveMessageTarget failed');
+            }
+        }
+
+        const resolveIdSafe = async (jid) => {
+            if (resolveIdentity) {
+                try { return await resolveIdentity(sock, jid); }
+                catch (err) { log.debug({ err: err.message }, 'resolveIdentity failed'); }
+            }
+            return null;
+        };
 
         if (targetFromIdentity?.jid) {
             identity = targetFromIdentity;
@@ -312,24 +368,24 @@ export default {
             }
         } else if (mentionedJid) {
             targetJid = mentionedJid;
-            identity = await resolveIdentity(sock, targetJid);
+            identity = await resolveIdSafe(targetJid);
             fakeText = fakeText.replace(/@\d+/g, '').trim();
         } else {
             const cleanNumber = firstWord.replace(/[^0-9]/g, '');
             if (cleanNumber.length >= 10 && cleanNumber.length <= 15) {
                 targetJid = `${cleanNumber}@s.whatsapp.net`;
-                identity = await resolveIdentity(sock, targetJid);
+                identity = await resolveIdSafe(targetJid);
                 fakeText = fakeText.slice(firstWord.length).trim();
             } else if (isLikelyLid(cleanNumber, sock)) {
                 targetJid = `${cleanNumber}@lid`;
-                identity = await resolveIdentity(sock, targetJid);
+                identity = await resolveIdSafe(targetJid);
                 fakeText = fakeText.slice(firstWord.length).trim();
             } else if (quotedParticipant && isGroup) {
                 targetJid = quotedParticipant;
-                identity = await resolveIdentity(sock, targetJid);
+                identity = await resolveIdSafe(targetJid);
             } else if (!isGroup) {
                 targetJid = chatJid;
-                identity = await resolveIdentity(sock, targetJid);
+                identity = await resolveIdSafe(targetJid);
             }
         }
 
@@ -340,26 +396,19 @@ export default {
         // ===== قرار العرض =====
         const display = await pickDisplayJid(sock, targetJid, identity);
 
-        // ===== بناء contextInfo بذكاء =====
         const contextPayload = {
             stanzaId: fakeStanzaId(),
             remoteJid: isGroup ? chatJid : undefined,
             quotedMessage: buildQuotedMessage(type, fakeText, dur),
         };
 
-        // الحالة 1: لدينا PN → participant = رقم دولي + mention آمن
         if (display.mode === 'pn' || display.mode === 'pn-direct' || display.mode === 'pnJid') {
             contextPayload.participant = display.jid;
-            // mention فقط إذا كان @s.whatsapp.net (آمن)
             if (display.jid.endsWith('@s.whatsapp.net')) {
                 contextPayload.mentionedJid = [display.jid];
             }
-        }
-        // الحالة 2: لا نعرف PN → participant وهمي آمن يمنع عرض الرقم الطويل
-        else if (display.mode === 'unknown') {
-            contextPayload.participant = display.jid; // '0@s.whatsapp.net'
-            // لا نضع mentionedJid (لأننا لا نعرف JID الحقيقي)
-            // النتيجة: واتساب يعرض "WhatsApp User" أو اسم المستخدم إن توفّر
+        } else if (display.mode === 'unknown') {
+            contextPayload.participant = display.jid; // 0@s.whatsapp.net
         }
 
         log.info(
@@ -371,6 +420,7 @@ export default {
                 hasPn: !!display.info?.pn,
                 participant: contextPayload.participant,
                 hasMention: !!contextPayload.mentionedJid,
+                identitySource: identitySourcePath,
             },
             'fake target resolved'
         );
