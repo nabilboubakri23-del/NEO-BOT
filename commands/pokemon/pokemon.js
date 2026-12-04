@@ -3,7 +3,7 @@
  * Ported from Kitsune's commands/pokemon/pokemon.js
  */
 
-import { personKey } from '../../utils/targets.js';
+import { personKey, senderOf } from '../../utils/targets.js';
 import { pokemonStore } from '../../systems/pokemon/pokemonStore.js';
 import { box, usage } from '../../utils/formatter.js';
 import { typeEmoji, getLevelBadge, RARITY_BADGES } from '../../systems/pokemon/constants.js';
@@ -17,8 +17,7 @@ export default {
   usage: 'list|details|sell|buy [args...]',
   scope: 'group',
   async execute(sock, message, args, ctx) {
-    const groupId = message.chat;
-    const userKey = personKey(message);
+    const userKey = personKey(senderOf(message));
     const subcommand = (args[0] || '').toLowerCase();
 
     if (subcommand === 'list') {
@@ -117,11 +116,11 @@ async function handleList(sock, message, args, userKey, ctx) {
   const startIdx = (page - 1) * perPage;
   const pageItems = filteredDex.slice(startIdx, startIdx + perPage);
 
-  let list = `\n    📖 *${senderName.toUpperCase()}'S POKÉDEX* 📖 ૮ ˶ᵔ ᵕ ᵔ˶ ა\n`;
+  let list = `\n    📖 *${senderName.toUpperCase()}'S POKÉDEX* 📖\n`;
   list += `\n\n`;
-  list += `🏆 *Total Caught:* ${stats.total} | *Unique:* ${stats.unique} 🎀\n`;
+  list += `🏆 *Total Caught:* ${stats.total} | *Unique:* ${stats.unique}\n`;
   if (tag) {
-    list += `🔍 *Filter:* "${tag}" (Matches: ${filteredDex.length}) ᡣ𐭩\n`;
+    list += `🔍 *Filter:* "${tag}" (Matches: ${filteredDex.length})\n`;
   }
   list += `━━━━━━━━━━━━━━━━━━━━━━\n`;
 
@@ -129,31 +128,30 @@ async function handleList(sock, message, args, userKey, ctx) {
     const p = pageItems[i];
     const rank = startIdx + i + 1;
     const lvlBadge = getLevelBadge(p.bestLevel);
-    list += `${lvlBadge} *#${rank}* │ *${p.name}* — Lv.${p.bestLevel} (×${p.count}) 🫧\n`;
+    list += `${lvlBadge} *#${rank}* │ *${p.name}* — Lv.${p.bestLevel} (×${p.count})\n`;
   }
 
   list += `━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
   if (totalPages > 1) {
     const nextPrompt = page < totalPages ? ` — \`.pokemon list ${tag ? tag + ' ' : ''}${page + 1}\`` : '';
-    list += `📄 _Page ${page}/${totalPages}_${nextPrompt} ੈ✩‧₊˚\n`;
+    list += `📄 _Page ${page}/${totalPages}_${nextPrompt}\n`;
   }
-  list += `💡 _Use_ \`.pokemon details <name>\` _for card info._ 🎧ྀི\n`;
-  list += `_~Gotta catch 'em all!~_ ✨ 𓆩♡𓆪`;
+  list += `💡 _Use_ \`.pokemon details <name>\` _for card info._\n`;
+  list += `_~Gotta catch 'em all!~_ ✨`;
 
   await message.reply(list);
 }
 
 async function handleDetails(sock, message, args, userKey, ctx) {
-  // Check for mentions (target user)
-  const mentions = message.mentionedJid || [];
+  const mentions = message.mentions || [];
   let targetKey = userKey;
   let targetName = message.pushName || 'Trainer';
 
   if (mentions.length > 0) {
     const targetJid = mentions[0];
-    targetKey = personKey({ key: targetJid.split('@')[0] }) || targetJid;
-    // We can't easily get pushName from mention, use JID
-    targetName = targetJid.split('@')[0];
+    const num = String(targetJid).split('@')[0].split(':')[0];
+    targetKey = personKey({ number: num.includes('-') ? '' : num, lid: num });
+    targetName = num;
     args = args.filter(a => !a.startsWith('@'));
   }
 
@@ -170,7 +168,7 @@ async function handleDetails(sock, message, args, userKey, ctx) {
     ]));
   }
 
-  const typeStr = details.types.map(t => `${typeEmoji(t)} ${t}`).join(' | ');
+  const typeStr = (details.types || []).map(t => `${typeEmoji(t)} ${t}`).join(' | ');
   const prestigeMult = details.prestigeMultiplier || 1;
   const inheritedPrestige = details.inheritedPrestige || 0;
   const isInherited = inheritedPrestige > 0 && prestigeMult > 1;
@@ -193,107 +191,22 @@ async function handleDetails(sock, message, args, userKey, ctx) {
   else if (details.isMythical) rarityBadge = '✨ *MYTHICAL*';
 
   let cardText = '';
-
-  // Special cards
   const nameLower = details.name.toLowerCase();
-  if (nameLower === '30th celebration zorua' || nameLower === '30th celebration hisuian zorua') {
-    cardText = `⠀⠀⠀ ✧･ﾟ: *✧･ﾟ:*  👑  *:･ﾟ✧*:･ﾟ✧\n` +
-      `⠀⠀⠀ *${details.name.toUpperCase()}*\n` +
-      `⠀⠀⠀ ✧･ﾟ: *✧･ﾟ:*  💎  *:･ﾟ✧*:･ﾟ✧\n\n` +
-      `ꕥ 𝗧𝗥𝗔𝗜𝗡𝗘𝗥 »  *${targetName}*\n` +
-      `ꕥ 𝗥𝗔𝗥𝗜𝗧𝗬  »  ${rarityBadge}\n` +
-      `ꕥ 𝗟𝗘𝗩𝗘𝗟   »  *${details.bestLevel}* 🌟\n\n` +
-      `⠀⠀ ✦ ━━━ 𝗘𝗫𝗖𝗟𝗨𝗦𝗜𝗩𝗘 𝗥𝗘𝗟𝗜𝗖 ━━━ ✦\n` +
-      `_"An endgame phenomenon existing outside of space and time. This unobtainable trinket is a divine gift, directly awarded by ${OWNER_NAME} himself."_\n` +
-      `⠀⠀ ✦ ━━━━━━━━━━━━━━━━━━━ ✦\n\n` +
-      `⠀⠀⠀⠀ ⚜️ _Celestia Masterpiece_ ⚜️`;
-  } else if (nameLower === 'sabrina carpenter') {
-    cardText = `🎤 ✧･ﾟ: *✧･ﾟ:*  ⭐  *:･ﾟ✧*:･ﾟ✧ 🎤\n` +
-      `      *${details.name.toUpperCase()}*\n` +
-      `🎤 ✧･ﾟ: *✧･ﾟ:*  ⭐  *:･ﾟ✧*:･ﾟ✧ 🎤\n\n` +
-      `🎵 𝗙𝗔𝗡    » *${targetName}*\n` +
-      `✨ 𝗥𝗔𝗥𝗜𝗧𝗬 » 💿 *PLATINUM RECORD* 💿\n` +
-      `📈 𝗟𝗘𝗩𝗘𝗟  » *${details.bestLevel}* 🌟\n\n` +
-      `🎼 ━━━ 𝗩𝗜𝗣 𝗣𝗔𝗦𝗦 ━━━ 🎼\n` +
-      `_"A rising pop sensation. Her voice alone can paralyze the audience with awe."_\n` +
-      `━━━━━━━━━━━━━━━━━━━━━\n\n` + statsBlock;
-    if (details.attacks && details.attacks.length > 0) {
-      cardText += `\n🎶 *PERFORMANCES:*\n`;
-      for (const atk of details.attacks) {
-        cardText += `  ▸ *${atk.name}*\n    _Power: ${atk.power || '--'} | Acc: ${atk.accuracy || '--'}_\n    _${atk.flavorText || ''}_\n`;
-      }
-      cardText += `\n`;
-    }
-    cardText += `    📻 _Chart Topper_ 📻`;
-  } else if (nameLower === 'ai hoshino') {
-    cardText = `🐰 ⋆⁺₊⋆ ☀︎ ⋆⁺₊⋆ 💖 ⋆⁺₊⋆ ☀︎ ⋆⁺₊⋆ 🐰\n` +
-      `       *${details.name.toUpperCase()}*\n` +
-      `🐰 ⋆⁺₊⋆ ☀︎ ⋆⁺₊⋆ 💖 ⋆⁺₊⋆ ☀︎ ⋆⁺₊⋆ 🐰\n\n` +
-      `💌 𝗠𝗔𝗡𝗔𝗚𝗘𝗥 » *${targetName}*\n` +
-      `🎀 𝗥𝗔𝗥𝗜𝗧𝗬  » 🌟 *PERFECT IDOL* 🌟\n` +
-      `💖 𝗟𝗘𝗩𝗘𝗟   » *${details.bestLevel}* 🌟\n\n` +
-      `🎭 ━━━ 𝗦𝗧𝗔𝗥𝗟𝗜𝗚𝗛𝗧 ━━━ 🎭\n` +
-      `_"The ultimate idol. Her lies are her weapon, but her love for her fans is true."_\n` +
-      `━━━━━━━━━━━━━━━━━━━━━\n\n` + statsBlock;
-    if (details.attacks && details.attacks.length > 0) {
-      cardText += `\n🌟 *ABILITIES:*\n`;
-      for (const atk of details.attacks) {
-        cardText += `  ✨ *${atk.name}*\n    _Power: ${atk.power || '--'} | Acc: ${atk.accuracy || '--'}_\n    _${atk.flavorText || ''}_\n`;
-      }
-      cardText += `\n`;
-    }
-    cardText += `    🎤 _B-Komachi Center_ 🎤`;
-  } else if (nameLower === 'ai hoshino ex') {
-    cardText = `🌌 ☄. *. ⋆ 👑 ⋆. .* .☄ 🌌\n` +
-      `     *${details.name.toUpperCase()}*\n` +
-      `🌌 ☄. *. ⋆ 👑 ⋆. .* .☄ 🌌\n\n` +
-      `💖 𝗠𝗔𝗡𝗔𝗚𝗘𝗥 » *${targetName}*\n` +
-      `🌠 𝗥𝗔𝗥𝗜𝗧𝗬  » 🏆 *LEGENDARY IDOL EX* 🏆\n` +
-      `📈 𝗟𝗘𝗩𝗘𝗟   » *${details.bestLevel}* 🌟\n\n` +
-      `✨ ━━━ 𝗘𝗧𝗘𝗥𝗡𝗔𝗟 𝗦𝗧𝗔𝗥 ━━━ ✨\n` +
-      `_"An existence that surpasses the sky. Her starlight will shine on forever."_\n` +
-      `━━━━━━━━━━━━━━━━━━━━━\n\n` + statsBlock;
-    if (details.attacks && details.attacks.length > 0) {
-      cardText += `\n🌠 *ULTIMATE MOVES:*\n`;
-      for (const atk of details.attacks) {
-        cardText += `  🌟 *${atk.name}*\n    _Power: ${atk.power || '--'} | Acc: ${atk.accuracy || '--'}_\n    _${atk.flavorText || ''}_\n`;
-      }
-      cardText += `\n`;
-    }
-    cardText += `    👑 _The Eternal Center_ 👑`;
-  } else if (details.rarity === 'easter egg') {
-    cardText = `⠀⠀⠀ ✧･ﾟ: *✧･ﾟ:*  💎  *:･ﾟ✧*:･ﾟ✧\n` +
-      `⠀⠀⠀ *${details.name.toUpperCase()}*\n` +
-      `⠀⠀⠀ ✧･ﾟ: *✧･ﾟ:*  💎  *:･ﾟ✧*:･ﾟ✧\n\n` +
-      `ꕥ 𝗧𝗥𝗔𝗜𝗡𝗘𝗥 »  *${targetName}*\n` +
-      `ꕥ 𝗥𝗔𝗥𝗜𝗧𝗬  »  🚨 *EASTER EGG* 🚨\n` +
-      `ꕥ 𝗟𝗘𝗩𝗘𝗟   »  *${details.bestLevel}* 🌟\n\n` +
-      `⠀⠀ ✦ ━━━ 𝗠𝗬𝗦𝗧𝗜𝗖 𝗔𝗥𝗧𝗜𝗙𝗔𝗖𝗧 ━━━ ✦\n` +
-      `_"${details.description || 'A mysterious easter egg card.'}"_\n` +
-      `⠀⠀ ✦ ━━━━━━━━━━━━━━━━━━━ ✦\n\n` + statsBlock;
-    if (details.attacks && details.attacks.length > 0) {
-      cardText += `\n⚔️ *ATTACKS:*\n`;
-      for (const atk of details.attacks) {
-        cardText += `  ▸ *${atk.name}* [${atk.type}]\n    _Power: ${atk.power || '--'} | Acc: ${atk.accuracy || '--'}_\n    _${atk.flavorText || ''}_\n`;
-      }
-      cardText += `\n`;
-    }
-    cardText += `⠀⠀⠀⠀ ⚜️ _Celestia Collectibles_ ⚜️`;
-  } else {
-    const genusStr = details.genus ? `│ 🏷️ _${details.genus}_` : '';
-    const weightStr = details.weight ? `│ ⚖️ ${details.weight} kg` : '';
-    const heightStr = details.height ? `│ 📏 ${details.height} m` : '';
 
-    cardText = `\n    🔎 *POKÉDEX DETAILS: ${details.name.toUpperCase()}* 🔎 ૮꒰ ˶• ༝ •˶꒱ა ♡\n` +
-      `\n\n` +
-      `👤 *Trainer:* ${targetName} 🎀\n` +
-      `🆔 *National Dex:* #${details.dexId} ᡣ𐭩\n` +
-      `⭐ *Rarity:* ${rarityBadge} ੈ✩‧₊˚\n` +
-      `🔖 *Type:* ${typeStr} 🫧\n` +
-      `📈 *Pokedex Rank:* Level ${details.bestLevel} Best ୨୧\n` +
-      `📦 *Copies Owned:* ×${details.count} 🎧ྀི\n` +
-      `🧬 *Biology:* ${genusStr.replace('│ ', '')} ${weightStr} ${heightStr} ⋆.˚\n\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━━━━\n` + statsBlock;
+  if (details.rarity === 'easter egg') {
+    cardText = `💎 *${details.name.toUpperCase()}*\n\n` +
+      `Trainer: *${targetName}*\n` +
+      `Rarity: 🚨 EASTER EGG\n` +
+      `Level: *${details.bestLevel}*\n\n` + statsBlock;
+  } else {
+    cardText = `🔎 *POKÉDEX: ${details.name.toUpperCase()}*\n\n` +
+      `👤 Trainer: ${targetName}\n` +
+      `🆔 Dex: #${details.dexId}\n` +
+      `⭐ Rarity: ${rarityBadge}\n` +
+      `🔖 Type: ${typeStr}\n` +
+      `📈 Best Level: ${details.bestLevel}\n` +
+      `📦 Copies: ×${details.count}\n\n` +
+      `━━━━━━━━━━━━━━━━━━━━\n` + statsBlock;
 
     if (details.abilities && details.abilities.length > 0) {
       cardText += `✨ *ABILITIES:*\n`;
@@ -306,49 +219,29 @@ async function handleDetails(sock, message, args, userKey, ctx) {
 
     const damagingAttacks = (details.attacks || []).filter(a => a && typeof a.power === 'number' && a.power > 0);
     if (damagingAttacks.length > 0) {
-      cardText += `⚔️ *RPG MOVESET${prestigeMult > 1 ? ' (PRESTIGE BOOSTED)' : ' (BATTLE OFFENSIVE)'}:*\n`;
+      cardText += `⚔️ *MOVES:*\n`;
       for (const atk of damagingAttacks.slice(0, 4)) {
         const accStr = atk.accuracy ? ` │ ACC: ${atk.accuracy}%` : '';
         cardText += `  ▸ *${atk.name}* (${atk.type}) │ PWR: ${atk.power}${accStr}\n`;
-        if (atk.flavorText || atk.effect) {
-          cardText += `    _${atk.flavorText || atk.effect}_\n`;
-        }
       }
       cardText += `\n`;
     }
 
-    cardText += `📜 *Pokédex Entry:*\n_"${details.description}"_\n\n`;
-
-    if (details.entries && details.entries.length > 1) {
-      cardText += `📋 *All Owned Copies:*\n`;
-      const levels = details.entries.slice(0, 10).map(e => {
-        const lvlBadge = getLevelBadge(e.level);
-        return `${lvlBadge} Lv.${e.level}`;
-      });
-      cardText += `  ` + levels.join(', ');
-      if (details.entries.length > 10) {
-        cardText += ` ...and ${details.entries.length - 10} more`;
-      }
-      cardText += `\n\n`;
+    if (details.description) {
+      cardText += `📜 *Entry:*\n_"${details.description}"_\n\n`;
     }
 
-    cardText += `━━━━━━━━━━━━━━━━━━━━━━━━━\n` + `_~Kitsune Pokédex System~_ ✨ 𓆩♡𓆪`;
+    cardText += `━━━━━━━━━━━━━━━━━━━━\n_~NEO Pokédex~_`;
   }
 
-  // Send card image
+  // Send card image via native Baileys
   if (details.cardImage) {
     try {
-      const axios = (await import('axios')).default;
-      const { MessageMedia } = await import('../../utils/baileysCompat.js');
-
-      const response = await axios.get(details.cardImage, {
-        responseType: 'arraybuffer',
-        timeout: 15000
+      await sock.sendMessage(message.chat, {
+        image: { url: details.cardImage },
+        caption: cardText
       });
-      const base64 = Buffer.from(response.data).toString('base64');
-      const media = new MessageMedia('image/png', base64, `${details.name}.png`);
-
-      await sock.sendMessage(message.chat, { media });
+      return;
     } catch (err) {
       console.warn('[Pokemon] Card image send failed:', err.message);
     }
@@ -366,19 +259,14 @@ async function handleSell(sock, message, args, userKey, ctx) {
   const cost = parseInt(costStr);
   if (isNaN(cost) || cost <= 0) {
     return message.reply(box('Invalid Price', [
-      '❌ *Invalid Price!* ❌',
-      '━━━━━━━━━━━━━━━━━━━━━━',
-      '📝 *Usage:* `.pokemon sell <cost> <pokemon name>`',
-      '💡 *Example:* `.pokemon sell 5000 Charizard`',
-      '',
-      '⚠️ _The cost must be a positive number._'
+      '❌ *Invalid Price!*',
+      'Usage: `.pokemon sell <cost> <pokemon name>`',
+      'Example: `.pokemon sell 5000 Charizard`'
     ]));
   }
 
   let pokemonName = args.slice(1).join(' ').trim();
-  if (pokemonName.startsWith('"') && pokemonName.endsWith('"')) {
-    pokemonName = pokemonName.slice(1, -1).trim();
-  } else if (pokemonName.startsWith("'") && pokemonName.endsWith("'")) {
+  if ((pokemonName.startsWith('"') && pokemonName.endsWith('"')) || (pokemonName.startsWith("'") && pokemonName.endsWith("'"))) {
     pokemonName = pokemonName.slice(1, -1).trim();
   }
 
@@ -390,57 +278,52 @@ async function handleSell(sock, message, args, userKey, ctx) {
 
   if (!result.success) {
     const reasonMessages = {
-      not_owned: `❌ *Error:* You do not own a *${pokemonName}*!`,
-      invalid_price: `❌ *Error:* The listing price must be a positive amount!`
+      not_owned: `❌ You do not own a *${pokemonName}*!`,
+      invalid_price: `❌ Price must be positive.`
     };
-    return message.reply(box('Sell Failed', [reasonMessages[result.reason] || `❌ *Error:* Could not list the Pokémon for sale.`]));
+    return message.reply(box('Sell Failed', [reasonMessages[result.reason] || '❌ Could not list.']));
   }
 
   const taxOnListing = Math.ceil(result.price * 0.18);
   return message.reply(box('MARKETPLACE LISTING', [
-    `✅ Successfully listed *${result.pokemonName}* (Lv.${result.level}) for sale!`,
-    `💰 *Your Price:* ${result.price.toLocaleString()} PokéCoins`,
-    `🏛️ *Buyer's Tax (18%):* +${taxOnListing.toLocaleString()} PokéCoins`,
-    `💲 *Buyer's Total:* ${(result.price + taxOnListing).toLocaleString()} PokéCoins`,
-    `📢 _Other players can now buy it using:_`,
-    `\`.pokemon buy @${message.key?.remoteJid?.split('@')[0] || 'user'} ${result.pokemonName}\``
+    `✅ Listed *${result.pokemonName}* (Lv.${result.level})`,
+    `💰 Price: ${result.price.toLocaleString()}`,
+    `🏛️ Buyer tax 18%: +${taxOnListing.toLocaleString()}`,
+    `💲 Buyer pays: ${(result.price + taxOnListing).toLocaleString()}`,
+    `_Buy with_ \`.pokemon buy @you ${result.pokemonName}\``
   ]));
 }
 
 async function handleBuy(sock, message, args, userKey, ctx) {
-  const mentions = message.mentionedJid || [];
+  const mentions = message.mentions || [];
   const cleanedArgs = args.filter(a => !a.startsWith('@'));
 
   let pokemonName = cleanedArgs.join(' ').trim();
-  if (pokemonName.startsWith('"') && pokemonName.endsWith('"')) {
-    pokemonName = pokemonName.slice(1, -1).trim();
-  } else if (pokemonName.startsWith("'") && pokemonName.endsWith("'")) {
+  if ((pokemonName.startsWith('"') && pokemonName.endsWith('"')) || (pokemonName.startsWith("'") && pokemonName.endsWith("'"))) {
     pokemonName = pokemonName.slice(1, -1).trim();
   }
 
   if (mentions.length === 0 || !pokemonName) {
-    return message.reply(usage(ctx.command, ctx.prefix, 'Usage: .pokemon buy @user <pokemon name>'));
+    return message.reply(usage(ctx.command, ctx.prefix, 'Usage: .pokemon buy @seller <pokemon name>'));
   }
 
   const sellerJid = mentions[0];
-  const sellerKey = personKey({ key: sellerJid.split('@')[0] }) || sellerJid;
+  const sellerNum = String(sellerJid).split('@')[0].split(':')[0];
+  const sellerKey = personKey({ number: sellerNum.includes('-') ? '' : sellerNum, lid: sellerNum });
 
   const result = await pokemonStore.buyPokemon(userKey, sellerKey, pokemonName);
-
   if (!result.success) {
-    const reasonMessages = {
-      not_listed: `❌ *Error:* *${pokemonName}* is not listed for sale by that trainer!`,
-      insufficient_funds: `❌ *Error:* You need more PokéCoins to buy this Pokémon!`,
-      self_buy: `❌ *Error:* You cannot buy your own listing!`
+    const msgs = {
+      not_listed: `❌ *${pokemonName}* is not listed by that trainer.`,
+      insufficient_coins: `❌ Need more coins (have ${result.have}, need ${result.needed}).`,
+      cannot_buy_own: '❌ Cannot buy your own listing.'
     };
-    return message.reply(box('Buy Failed', [reasonMessages[result.reason] || `❌ *Error:* Could not complete the purchase.`]));
+    return message.reply(box('Buy Failed', [msgs[result.reason] || `❌ ${result.reason || 'Failed'}`]));
   }
 
-  return message.reply(box('PURCHASE COMPLETE', [
-    `✅ You bought *${result.pokemonName}* (Lv.${result.level})!`,
-    `💰 *Paid:* ${result.price.toLocaleString()} PokéCoins`,
-    `🏛️ *Tax:* ${result.tax.toLocaleString()} PokéCoins`,
-    `💲 *Total:* ${result.total.toLocaleString()} PokéCoins`,
-    `📦 The Pokémon is now in your Pokédex.`
+  return message.reply(box('PURCHASE', [
+    `✅ Bought *${result.pokemonName}* (Lv.${result.level})`,
+    `💰 Paid: ${result.paid?.toLocaleString?.() || result.paid}`,
+    '_Added to your Pokédex._'
   ]));
 }
