@@ -10,26 +10,27 @@ import { box } from '../../utils/formatter.js';
 const log = child('fake');
 const P = config.bot.prefix;
 const CMD = `${P}fake`;
-
 const panel = (title, lines) => box(title, lines);
 
 const QUOTED_TYPES = new Set(['text', 'image', 'audio', 'video', 'sticker', 'doc']);
 const dummyBytes32 = () => crypto.randomBytes(32);
 
-// ============ أدوات آمنة ============
-function safeGetChatJid(message, sock, fallbackJid) {
-    if (message?.key?.remoteJid) return message.key.remoteJid;
-    if (message?.chat) return message.chat;
-    if (message?.from) return message.from;
-    if (message?.jid) return message.jid;
-    if (message?.msg?.key?.remoteJid) return message.msg.key.remoteJid;
-    return fallbackJid || null;
+// ============================================================
+// أدوات آمنة
+// ============================================================
+function safeGetChatJid(message, sock) {
+    return (
+        message?.key?.remoteJid ||
+        message?.chat ||
+        message?.from ||
+        message?.jid ||
+        message?.msg?.key?.remoteJid ||
+        null
+    );
 }
-
 function safeGetKey(message) {
     return message?.key || message?.msg?.key || null;
 }
-
 function safeGetContextInfo(message) {
     const msg = message?.message || message?.msg?.message || {};
     return (
@@ -41,71 +42,116 @@ function safeGetContextInfo(message) {
     );
 }
 
-/**
- * استخراج اسم/دفع الاسم لجهة اتصال من الـ store
- * يعيد { name, pushName, pn } أو null
- */
-function resolveContactInfo(sock, jid) {
-    const store = sock?.store || sock?.authState?.store;
-    const contacts = store?.contacts || {};
+// ============================================================
+// البحث الشامل عن PN من LID — يفحص كل المصادر المعروفة
+// ============================================================
+async function resolveLidToPn(sock, lidJid) {
+    const cleanLid = lidJid.includes('@') ? lidJid : `${lidJid}@lid`;
+    const lidUser = cleanLid.split('@')[0];
 
-    // 1) بحث مباشر
-    const entry = contacts[jid];
-    if (entry) {
-        return {
-            name: entry.name || entry.verifiedName || null,
-            pushName: entry.notify || entry.pushName || null,
-            pn: entry.phoneNumber || null,
-        };
-    }
-
-    // 2) في @lid: نحاول إيجاد الـ phoneNumber المرتبط
-    if (jid.endsWith('@lid') && store?.lidMapping) {
-        const pn = store.lidMapping[jid.split('@')[0]] || null;
-        if (pn) {
-            const pnJid = `${pn}@s.whatsapp.net`;
-            const pnEntry = contacts[pnJid];
-            return {
-                name: pnEntry?.name || pnEntry?.verifiedName || null,
-                pushName: pnEntry?.notify || pnEntry?.pushName || null,
-                pn,
-            };
+    // 1) signalRepository.lidMapping (Baileys الحديث)
+    const repo = sock?.signalRepository?.lidMapping;
+    if (repo) {
+        try {
+            if (typeof repo.getPNForLID === 'function') {
+                const res = await repo.getPNForLID(cleanLid);
+                if (res) {
+                    const digits = String(res).replace(/[^0-9]/g, '');
+                    if (digits.length >= 7 && digits.length <= 15) return digits;
+                }
+            }
+            if (typeof repo.getPN === 'function') {
+                const res = await repo.getPN(cleanLid);
+                if (res) {
+                    const digits = String(res).replace(/[^0-9]/g, '');
+                    if (digits.length >= 7 && digits.length <= 15) return digits;
+                }
+            }
+        } catch (err) {
+            log.debug({ err: err.message }, 'getPNForLID failed');
         }
     }
 
-    // 3) في @s.whatsapp.net: نحاول إيجاد @lid المرتبط
-    if (jid.endsWith('@s.whatsapp.net') && store?.lidMapping) {
-        const pn = jid.split('@')[0];
-        for (const [lid, mapped] of Object.entries(store.lidMapping)) {
-            if (mapped === pn) {
-                const lidJid = `${lid}@lid`;
-                const lidEntry = contacts[lidJid];
-                if (lidEntry) {
-                    return {
-                        name: lidEntry.name || lidEntry.verifiedName || null,
-                        pushName: lidEntry.notify || lidEntry.pushName || null,
-                        pn,
-                    };
-                }
+    // 2) store.lidMapping
+    const store = sock?.store || sock?.authState?.store;
+    const lm = store?.lidMapping;
+    if (lm?.[lidUser]) {
+        const digits = String(lm[lidUser]).replace(/[^0-9]/g, '');
+        if (digits.length >= 7 && digits.length <= 15) return digits;
+    }
+    // 2b) عكسية: pn → lid
+    if (lm) {
+        for (const [key, val] of Object.entries(lm)) {
+            if (String(val) === lidUser || String(val).includes(lidUser)) {
+                const digits = String(key).replace(/[^0-9]/g, '');
+                if (digits.length >= 7 && digits.length <= 15) return digits;
             }
         }
     }
 
+    // 3) contacts: بحث عن سجل يربط هذا الـ LID برقم هاتف
+    const contacts = store?.contacts || {};
+    for (const [jid, entry] of Object.entries(contacts)) {
+        if (!entry || typeof entry !== 'object') continue;
+
+        const matchesLid =
+            jid === cleanLid ||
+            entry.lid === cleanLid ||
+            entry.lid === lidUser ||
+            entry.id === cleanLid;
+
+        if (matchesLid) {
+            const candidate =
+                entry.phoneNumber ||
+                entry.pn ||
+                (jid.endsWith('@s.whatsapp.net') ? jid.split('@')[0] : null);
+            if (candidate) {
+                const digits = String(candidate).replace(/[^0-9]/g, '');
+                if (digits.length >= 7 && digits.length <= 15) return digits;
+            }
+        }
+    }
+
+    // 4) ctx / message — أحياناً البوت يمرّر معلومات المشارك
+    // (نتركها مفتوحة للمرور عبر resolveContactInfo إن أردت)
+
     return null;
 }
 
-/**
- * اختيار أفضل شكل لعرض الهدف:
- *  - إن كان لدينا PN → use @s.whatsapp.net (يظهر كرقم دولي)
- *  - إن كان لدينا اسم/pushName → mentionedJid يظهر الاسم
- *  - وإلا → @lid كما هو
- *
- * في كل الحالات نضيف الـ JID إلى mentionedJid حتى يظهر "منشن" صحيح
- */
-function pickDisplayJid(sock, originalJid) {
-    const info = resolveContactInfo(sock, originalJid);
+// ============================================================
+// استخراج معلومات جهة الاتصال
+// ============================================================
+async function resolveContactInfo(sock, jid) {
+    const store = sock?.store || sock?.authState?.store;
+    const contacts = store?.contacts || {};
 
-    // أفضلية: PN من @lid لجعل واتساب يعرضه كرقم دولي
+    const pn = jid.endsWith('@lid')
+        ? await resolveLidToPn(sock, jid)
+        : jid.split('@')[0];
+
+    const candidates = [jid];
+    if (pn) candidates.push(`${pn}@s.whatsapp.net`);
+
+    for (const key of candidates) {
+        const entry = contacts[key];
+        if (entry) {
+            return {
+                name: entry.name || entry.verifiedName || null,
+                pushName: entry.notify || entry.pushName || null,
+                pn: pn || null,
+            };
+        }
+    }
+
+    return pn ? { name: null, pushName: null, pn } : null;
+}
+
+// ============================================================
+// اختيار أفضل JID للعرض
+// ============================================================
+async function pickDisplayJid(sock, originalJid) {
+    const info = await resolveContactInfo(sock, originalJid);
+
     if (originalJid.endsWith('@lid') && info?.pn) {
         return {
             jid: `${info.pn}@s.whatsapp.net`,
@@ -121,7 +167,9 @@ function pickDisplayJid(sock, originalJid) {
     };
 }
 
-// ============ بناء quotedMessage ============
+// ============================================================
+// بناء quotedMessage
+// ============================================================
 function buildQuotedMessage(type, text, duration = 0) {
     const mediaMeta = {
         url: 'https://mmg.whatsapp.net/fake',
@@ -179,7 +227,9 @@ async function safeReply(sock, message, chatJid, text) {
     }
 }
 
-// ============ الأمر ============
+// ============================================================
+// الأمر
+// ============================================================
 export default {
     name: 'fake',
     aliases: ['fq', 'fakequote', 'fquote'],
@@ -190,13 +240,10 @@ export default {
 
     async execute(sock, message, args, ctx) {
         const chatJid = safeGetChatJid(message, sock);
-        if (!chatJid) {
-            log.error('Cannot resolve chatJid');
-            return;
-        }
+        if (!chatJid) { log.error('Cannot resolve chatJid'); return; }
 
         if (!ctx?.access?.isOwner && !ctx?.access?.isCreator && !ctx?.access?.isRoot) {
-            return safeReply(sock, message, chatJid, panel('FAKE', ['Access denied.', 'Owner rank or higher required.']));
+            return safeReply(sock, message, chatJid, panel('FAKE', ['Access denied.']));
         }
 
         if (!args.length || args[0] === 'help' || args[0] === '-h') {
@@ -205,14 +252,11 @@ export default {
                 `${CMD} 2126xxxxxxx fakeText | yourReply`,
                 `(reply) ${CMD} fakeText | yourReply`,
                 '',
-                'Options:',
-                '  --type=text|image|audio|video|sticker|doc',
-                '  --dur=seconds',
+                'Options: --type=text|image|audio|video|sticker|doc  --dur=seconds',
             ]));
         }
 
-        const rawWithOpts = args.join(' ');
-        const { type, dur, text: raw } = extractOptions(rawWithOpts);
+        const { type, dur, text: raw } = extractOptions(args.join(' '));
 
         if (!raw.includes('|')) {
             return safeReply(sock, message, chatJid, panel('FAKE', [
@@ -253,36 +297,39 @@ export default {
         }
 
         if (!targetJid) return safeReply(sock, message, chatJid, panel('FAKE', ['Could not detect target.']));
-        if (!fakeText) return safeReply(sock, message, chatJid, panel('FAKE', ['Fake text is empty.']));
+        if (!fakeText)  return safeReply(sock, message, chatJid, panel('FAKE', ['Fake text is empty.']));
         if (!replyText) return safeReply(sock, message, chatJid, panel('FAKE', ['Reply text is empty (after `|`).']));
 
-        // ===== تحديد أفضل JID للعرض (lid → PN إن توفرت) + الاسم =====
-        const { jid: displayJid, info, originalLid } = pickDisplayJid(sock, targetJid);
+        // ===== قرار العرض =====
+        const { jid: displayJid, info, originalLid } = await pickDisplayJid(sock, targetJid);
 
-        // اسم العرض للـ log فقط (واتساب لا يقبل name في contextInfo)
-        const displayName = info?.name || info?.pushName || displayJid.split('@')[0];
-        log.info({ displayJid, displayName, originalLid }, 'Resolved target for display');
+        // إذا لم نجد PN → لا نمرر mentionedJid خام (يسبب +رقم_طويل)
+        // بل نمرر participant فقط
+        const participantForContext = displayJid; // قد يكون @s.whatsapp.net أو @lid
+        const mentionList = displayJid.endsWith('@s.whatsapp.net')
+            ? [displayJid]      // آمن: رقم دولي حقيقي
+            : [];               // خطر: @lid خام → لا نضع في mentionedJid
+
+        log.info(
+            { original: targetJid, display: displayJid, hasPn: !!info?.pn, hasLidMap: !!(originalLid && info?.pn) },
+            'fake target resolved'
+        );
 
         const quotedMessage = buildQuotedMessage(type, fakeText, dur);
 
         try {
-            // ===== بناء mentionedJid بشكل صحيح =====
-            // نمرر كلا المعرفين: displayJid + originalLid (إن وجد)
-            // هكذا واتساب يستطيع الربط بالاسم من جهات الاتصال
-            const mentionList = [displayJid];
-            if (originalLid && originalLid !== displayJid) mentionList.push(originalLid);
-
-            await sock.sendMessage(chatJid, {
+            const payload = {
                 text: replyText,
                 contextInfo: {
                     stanzaId: fakeStanzaId(),
-                    participant: displayJid,          // ← الـ JID الذي سيظهر
+                    participant: participantForContext,
                     remoteJid: isGroup ? chatJid : undefined,
                     quotedMessage,
-                    mentionedJid: mentionList,        // ← يظهر كـ @اسم
                 },
-            });
+            };
+            if (mentionList.length) payload.contextInfo.mentionedJid = mentionList;
 
+            await sock.sendMessage(chatJid, payload);
             log.warn({ target: displayJid, type, dur }, 'Fake quote sent');
             await deleteCommandMessage(sock, message, chatJid);
         } catch (err) {
