@@ -20,6 +20,7 @@ import { trackMessage } from '../systems/users/userStore.js';
 import { countMessage } from '../systems/stats/statsStore.js';
 import { pokemonStore } from '../systems/pokemon/pokemonStore.js';
 import { battleManager } from '../systems/pokemon/battleManager.js';
+import { dispatchBattleControl } from '../systems/pokemon/battleInput.js';
 import events from './events.js';
 import { isSelf } from '../utils/targets.js';
 import { resolveIdentity, resolveMessageTarget } from '../systems/identity/identityResolver.js';
@@ -232,6 +233,12 @@ const announcePokemonSpawn = async (sock, groupId, spawn) => {
     }
 };
 
+export async function announceRestoredPokemonSpawns(sock) {
+    for (const [groupId, spawn] of pokemonStore.getUnannouncedSpawns()) {
+        await announcePokemonSpawn(sock, groupId, spawn);
+    }
+}
+
 export const handleUpsert = async (sock, { messages, type }) => {
     if (type !== 'notify') return;
 
@@ -291,7 +298,8 @@ export const handleUpsert = async (sock, { messages, type }) => {
             if (message.selectionId) {
                 await commandHandler.handleSelection(sock, message);
             } else if (isCommand) {
-                await commandHandler.handleCommand(sock, message);
+                const battleInput = dispatchBattleControl(message, battleManager);
+                if (!battleInput.handled) await commandHandler.handleCommand(sock, message);
             } else if (!message.fromMe) {
                 // FIXED: Check for battle input (.attack, .defence)
                 if (message.isGroup && message.text) {

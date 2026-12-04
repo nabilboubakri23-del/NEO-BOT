@@ -5,7 +5,7 @@ import connectionManager from './core/connection.js';
 import authentication from './core/authentication.js';
 import sessionManager from './core/sessionManager.js';
 import commandHandler from './core/commandHandler.js';
-import { handleUpsert } from './core/messageHandler.js';
+import { handleUpsert, announceRestoredPokemonSpawns } from './core/messageHandler.js';
 import { setUnlinkHandler, startSetupServer, stopSetupServer } from './core/setupServer.js';
 import { startKeepAlive, stopKeepAlive } from './core/keepAlive.js';
 import { startSessionCleaner, stopSessionCleaner } from './systems/session/sessionCleaner.js';
@@ -163,7 +163,10 @@ const main = async () => {
     connectionManager.on('messages', (sock, upsert) => {
         handleUpsert(sock, upsert).catch((error) => log.error(`Upsert failed: ${describeError(error)}`));
     });
-    connectionManager.on('open', (sock) => attachGroupWatch(sock));
+    connectionManager.on('open', (sock) => {
+        attachGroupWatch(sock);
+        announceRestoredPokemonSpawns(sock).catch((error) => log.warn(`Restored spawn announcement failed: ${error?.message || error}`));
+    });
 
     let authAttempts = 0;
     connectionManager.on('open', () => {

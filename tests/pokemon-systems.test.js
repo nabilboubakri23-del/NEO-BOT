@@ -47,3 +47,63 @@ test('battle timeout is a forfeit, not a free turn', async () => {
   assert.equal(battleManager.getBattle(battle.groupId), null);
   assert.ok(sent.some((text) => /forfeited/i.test(text)));
 });
+
+
+test('prefixed battle controls are routed before ordinary command handling', async () => {
+  const { dispatchBattleControl } = await import('../systems/pokemon/battleInput.js');
+  const calls = [];
+  const manager = { handleBattleInput: (...args) => { calls.push(args); return { handled: true }; } };
+  const message = { isGroup: true, chat: 'group@g.us', sender: 'player', text: '.attack Thunderbolt' };
+  assert.deepEqual(dispatchBattleControl(message, manager), { handled: true });
+  assert.deepEqual(calls, [['group@g.us', 'player', '.attack Thunderbolt']]);
+  assert.deepEqual(dispatchBattleControl({ ...message, isGroup: false }, manager), { handled: false });
+  assert.equal(calls.length, 1);
+});
+
+
+test('the routed .attack advances the battle turn through Battle Manager', async () => {
+  const { dispatchBattleControl } = await import('../systems/pokemon/battleInput.js');
+  const battle = battleManager.createBattle('test-routed-attack', fighter('attack-a', 'Pikachu'), fighter('attack-b', 'Eevee'));
+  await battleManager.startBattle(battle);
+  const current = battle.turn === 1 ? battle.fighter1 : battle.fighter2;
+  const move = getStaticData(current.pokemonName || current.name).attacks.find((candidate) => candidate.power > 0);
+  assert.ok(move);
+  const result = dispatchBattleControl({ isGroup: true, chat: battle.groupId, sender: current.userId, text: `.attack ${move.name}` }, battleManager);
+  assert.equal(result.handled, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(battleManager.getBattle(battle.groupId).round, 2);
+  battleManager.deleteBattle(battle.groupId);
+});
+
+test('the routed .defence applies protection and advances the turn', async () => {
+  const { dispatchBattleControl } = await import('../systems/pokemon/battleInput.js');
+  const battle = battleManager.createBattle('test-routed-defence', fighter('defence-a', 'Pikachu'), fighter('defence-b', 'Eevee'));
+  await battleManager.startBattle(battle);
+  const turn = battle.turn;
+  const current = turn === 1 ? battle.fighter1 : battle.fighter2;
+  const result = dispatchBattleControl({ isGroup: true, chat: battle.groupId, sender: current.userId, text: '.defence' }, battleManager);
+  assert.equal(result.handled, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(battle.defending[turn], true);
+  assert.equal(battleManager.getBattle(battle.groupId).turn, turn === 1 ? 2 : 1);
+  battleManager.deleteBattle(battle.groupId);
+});
+
+test('a damaging move ends the battle when the opponent HP reaches zero', async () => {
+  const groupId = 'test-battle-hp-zero';
+  const battle = battleManager.createBattle(groupId, fighter('hp-a', 'Pikachu'), fighter('hp-b', 'Eevee'));
+  battle.turn = 1;
+  battle.fighter2.hp = 1;
+  const move = getStaticData('Pikachu').attacks.find((candidate) => candidate.power > 0);
+  const oldRandom = Math.random;
+  Math.random = () => 0.5;
+  try {
+    const result = await battleManager.processBattleTurn(groupId, { type: 'attack', moveName: move.name });
+    assert.equal(result.ended, true);
+    assert.equal(result.loser.hp, 0);
+    assert.equal(battleManager.getBattle(groupId), null);
+  } finally {
+    Math.random = oldRandom;
+    battleManager.deleteBattle(groupId);
+  }
+});

@@ -30,6 +30,7 @@ import {
   getLevelBadge
 } from './constants.js';
 import { addXp, addCoins, ensureAccount, getAccount, getRadiantCrystals, addRadiantCrystals, getLevelCap } from '../economy/economyStore.js';
+import { withUserMutationLock, withUserMutationLocks } from './userMutationLock.js';
 
 // In-memory state (not persisted)
 const messageCounters = new Map();      // groupId -> count
@@ -267,6 +268,7 @@ export function tickCatchCooldowns(groupId) {
 export async function countMessage(groupId, isMaster = false) {
   await loadPokemonData();
 
+  if (getActiveSpawn(groupId)) return null;
   if (!messageCounters.has(groupId)) messageCounters.set(groupId, 0);
   const count = messageCounters.get(groupId) + 1;
   messageCounters.set(groupId, count);
@@ -283,6 +285,7 @@ export async function countMessage(groupId, isMaster = false) {
 }
 
 export function spawnPokemon(groupId, isMaster = false) {
+  if (getActiveSpawn(groupId)) return null;
   if (!pokemonListCache) {
     console.warn('[Pokemon] Attempted spawn before data loaded');
     return null;
@@ -352,6 +355,7 @@ export function spawnPokemon(groupId, isMaster = false) {
 
 export async function forceSpawnPokemon(groupId, pokemonName) {
   await loadPokemonData();
+  if (getActiveSpawn(groupId)) return null;
   if (!pokemonListCache) return null;
 
   const pkmn = pokemonByNameCache.get(String(pokemonName).trim().toLowerCase());
@@ -423,6 +427,9 @@ async function restoreActiveSpawns() {
         delete states[groupId]; changed = true; continue;
       }
       saved.locked = false;
+      // The group may have missed the old announcement during downtime; announce again after reconnect.
+      saved.announcedAt = null;
+      changed = true;
       activeSpawns.set(groupId, saved);
       scheduleSpawnExpiry(groupId, saved);
     }
@@ -436,6 +443,10 @@ export function markSpawnSent(groupId) {
     spawn.announcedAt = Date.now();
     void persistSpawn(groupId, spawn);
   }
+}
+
+export function getUnannouncedSpawns() {
+  return [...activeSpawns.entries()].filter(([, spawn]) => !spawn.announcedAt);
 }
 
 export function getActiveSpawn(groupId) {
@@ -462,7 +473,11 @@ function getObtainedCardsSync() {
   return [];
 }
 
-export async function attemptCatch(groupId, userKey, guessedName, { ball = 'pokeball' } = {}) {
+export function attemptCatch(groupId, userKey, guessedName, options = {}) {
+  return withUserMutationLock(userKey, () => attemptCatchLocked(groupId, userKey, guessedName, options));
+}
+
+async function attemptCatchLocked(groupId, userKey, guessedName, { ball = 'pokeball' } = {}) {
   await loadPokemonData();
 
   const summon = activeSummons.get(groupId);
@@ -515,8 +530,12 @@ export async function attemptCatch(groupId, userKey, guessedName, { ball = 'poke
     }
 
     if (!isSummonCatch) {
-      const announcedAt = spawn.announcedAt || spawn.spawnedAt;
-      const elapsed = announcedAt ? Date.now() - announcedAt : GRACE_PERIOD_MS;
+      const announcedAt = spawn.announcedAt;
+      if (!announcedAt) {
+        unlock();
+        return { success: false, reason: 'spawn_not_announced' };
+      }
+      const elapsed = Date.now() - announcedAt;
       if (elapsed < GRACE_PERIOD_MS) {
         applyPokelock(userKey);
         const lockSecs = Math.ceil(POKELOCK_DURATION_MS / 1000);
@@ -787,7 +806,11 @@ export function isValidPokemon(name) {
   return !!metaMapCache?.[name.toLowerCase()];
 }
 
-export async function giftPokemon(fromUserKey, toUserKey, pokemonName) {
+export function giftPokemon(fromUserKey, toUserKey, pokemonName) {
+  return withUserMutationLocks([fromUserKey, toUserKey], () => giftPokemonLocked(fromUserKey, toUserKey, pokemonName));
+}
+
+async function giftPokemonLocked(fromUserKey, toUserKey, pokemonName) {
   await loadPokemonData();
   const collection = await getCollectionDoc();
 
@@ -821,7 +844,11 @@ export async function giftPokemon(fromUserKey, toUserKey, pokemonName) {
   };
 }
 
-export async function sellPokemon(sellerKey, cost, pokemonName) {
+export function sellPokemon(sellerKey, cost, pokemonName) {
+  return withUserMutationLock(sellerKey, () => sellPokemonLocked(sellerKey, cost, pokemonName));
+}
+
+async function sellPokemonLocked(sellerKey, cost, pokemonName) {
   await loadPokemonData();
   const releaseMarketplaceLock = await acquireMarketplaceLock(`${sellerKey}:${String(pokemonName).trim().toLowerCase()}`);
   try {
@@ -872,7 +899,11 @@ export async function sellPokemon(sellerKey, cost, pokemonName) {
   }
 }
 
-export async function buyPokemon(buyerKey, sellerKey, pokemonName) {
+export function buyPokemon(buyerKey, sellerKey, pokemonName) {
+  return withUserMutationLocks([buyerKey, sellerKey], () => buyPokemonLocked(buyerKey, sellerKey, pokemonName));
+}
+
+async function buyPokemonLocked(buyerKey, sellerKey, pokemonName) {
   await loadPokemonData();
   const releaseMarketplaceLock = await acquireMarketplaceLock(`${sellerKey}:${String(pokemonName).trim().toLowerCase()}`);
   try {
@@ -902,8 +933,9 @@ export async function buyPokemon(buyerKey, sellerKey, pokemonName) {
     return { success: false, reason: 'insufficient_coins', have: buyerWallet.coins || 0, needed: total };
   }
 
-  buyerWallet.coins -= total;
   const sellerWallet = await ensureAccount({ number: sellerKey, lid: sellerKey });
+  // Prepare all async reads before mutation. The following writes still span independent documents.
+  buyerWallet.coins -= total;
   sellerWallet.coins = (sellerWallet.coins || 0) + listing.price;
   docStore.touch('economy');
 
@@ -1010,6 +1042,7 @@ export const pokemonStore = Object.freeze({
   attemptCatch,
   forceSpawnPokemon,
   getActiveSpawn,
+  getUnannouncedSpawns,
   markSpawnSent,
   tickCatchCooldowns,
   getStaticData,

@@ -4,7 +4,7 @@
  * (battle loop is fully handled by battleManager + messageHandler)
  */
 
-import { personKey } from '../../utils/targets.js';
+import { personKey, senderOf, resolveTarget } from '../../utils/targets.js';
 import { pokemonStore } from '../../systems/pokemon/pokemonStore.js';
 import { battleManager } from '../../systems/pokemon/battleManager.js';
 import { box, usage } from '../../utils/formatter.js';
@@ -22,8 +22,11 @@ export default {
   scope: 'group',
   async execute(sock, message, args, ctx) {
     const groupId = message.chat;
-    const senderKey = personKey(message);
+    const senderKey = personKey(senderOf(message));
     const senderName = message.pushName || 'Trainer';
+    if (!senderKey) {
+      return message.reply(box('Trainer Identity Unavailable', ['❌ Your WhatsApp identity could not be resolved for this battle.']));
+    }
 
     const subcommand = args[0]?.toLowerCase();
 
@@ -44,14 +47,13 @@ export default {
     }
 
     // Challenge: .fight @user <pokemon>
-    const mentions = message.mentionedJid || [];
-    if (mentions.length === 0) {
+    const target = await resolveTarget(message, sock, args[0]);
+    const targetKey = personKey(target);
+    if (!targetKey) {
       return message.reply(usage(ctx.command, ctx.prefix, 'Please mention a user to challenge. Usage: .fight @user <pokemon>'));
     }
-
-    const targetJid = mentions[0];
-    const targetKey = personKey({ key: targetJid.split('@')[0] }) || targetJid;
-    const targetName = targetJid.split('@')[0];
+    const targetJid = message.mentions?.[0] || target.jid || `${target.number || target.lid}@${target.number ? 's.whatsapp.net' : 'lid'}`;
+    const targetName = target.number || target.lid || targetJid.split('@')[0];
 
     if (samePerson(senderKey, targetKey)) {
       return message.reply(box('Invalid Challenge', ['❌ You cannot battle yourself!']));
@@ -91,9 +93,10 @@ export default {
 
     // Auto-expire challenge after 2 minutes
     const challenge = activeChallenges.get(challengeKey);
-    setTimeout(() => {
+    const expiryTimer = setTimeout(() => {
       if (activeChallenges.get(challengeKey)?.timestamp === challenge.timestamp) activeChallenges.delete(challengeKey);
     }, 120000);
+    expiryTimer.unref?.();
 
     return message.reply(box('BATTLE CHALLENGE', [
       `⚔️ *${senderName}* challenges *${targetName}* to a battle!`,
@@ -138,13 +141,11 @@ async function findBestPokemon(userKey, pokemonName) {
 }
 
 async function handleAccept(sock, message, args, acceptorKey, acceptorName, ctx) {
-  const mentions = message.mentionedJid || [];
-  if (mentions.length === 0) {
+  const challenger = await resolveTarget(message, sock, args[0]);
+  const challengerKey = personKey(challenger);
+  if (!challengerKey) {
     return message.reply(usage(ctx.command, ctx.prefix, 'Usage: .fight accept @user <your pokemon>'));
   }
-
-  const challengerJid = mentions[0];
-  const challengerKey = personKey({ key: challengerJid.split('@')[0] }) || challengerJid;
 
   const challengeKey = `${acceptorKey}:${challengerKey}`;
   const challenge = activeChallenges.get(challengeKey);

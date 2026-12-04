@@ -17,6 +17,7 @@ export {
 
 import docStore from '../database/docStore.js';
 import { COLLECTION_NAME } from './constants.js';
+import { withUserMutationLock } from './userMutationLock.js';
 import {
   getLevelCap,
   getOmegaRequirements,
@@ -77,6 +78,7 @@ export async function checkOmegaEligibility(userKey) {
 }
 
 export async function performOmega(userKey) {
+  return withUserMutationLock(userKey, async () => {
   const check = await checkOmegaEligibility(userKey);
   if (!check.eligible) return { success: false, reason: check.reason, ...check };
 
@@ -93,4 +95,5 @@ export async function performOmega(userKey) {
     newLevelCap: getLevelCap(wallet),
     coinsDeducted: reqs.minCoins || 0
   };
+  });
 }

@@ -13,6 +13,7 @@ import {
   activeSummons,
   activeSpawns
 } from './pokemonStore.js';
+import { withUserMutationLock } from './userMutationLock.js';
 import {
   getAccount,
   ensureAccount,
@@ -39,7 +40,11 @@ function findEntry(collection, userKey, pokemonName) {
 }
 
 /** Rare Candy: deterministic +1 level, with inventory and cap validation. */
-export async function applyRareCandy(userKey, pokemonName) {
+export function applyRareCandy(userKey, pokemonName) {
+  return withUserMutationLock(userKey, () => applyRareCandyLocked(userKey, pokemonName));
+}
+
+async function applyRareCandyLocked(userKey, pokemonName) {
   const collection = await openCollection();
   const found = findEntry(collection, userKey, pokemonName);
   if (!found) return { success: false, reason: 'no_pokemon' };
@@ -55,7 +60,11 @@ export async function applyRareCandy(userKey, pokemonName) {
 }
 
 /** Level Orb: 60% success, +1..5 levels up to cap */
-export async function applyLevelOrb(userKey, pokemonName) {
+export function applyLevelOrb(userKey, pokemonName) {
+  return withUserMutationLock(userKey, () => applyLevelOrbLocked(userKey, pokemonName));
+}
+
+async function applyLevelOrbLocked(userKey, pokemonName) {
   const collection = await openCollection();
   const found = findEntry(collection, userKey, pokemonName);
   if (!found) return { success: false, reason: 'no_pokemon' };
@@ -92,7 +101,11 @@ export async function applyLevelOrb(userKey, pokemonName) {
 }
 
 /** Enchanted Stardust: guaranteed boost, cannot use within 10 of cap */
-export async function applyEnchantedStardust(userKey, pokemonName) {
+export function applyEnchantedStardust(userKey, pokemonName) {
+  return withUserMutationLock(userKey, () => applyEnchantedStardustLocked(userKey, pokemonName));
+}
+
+async function applyEnchantedStardustLocked(userKey, pokemonName) {
   const collection = await openCollection();
   const found = findEntry(collection, userKey, pokemonName);
   if (!found) return { success: false, reason: 'no_pokemon' };
@@ -126,7 +139,7 @@ export async function checkPrestigeEligibility(userKey) {
   const wallet = getAccount({ number: userKey }) || (await ensureAccount({ number: userKey }));
   const reqs = getPrestigeRequirements(wallet.prestigeLevel || 0);
   const collection = await openCollection();
-  const entries = collection[userKey]?.entries || [];
+  const entries = (collection[userKey]?.entries || []).filter((entry) => entry.userId !== 'marketplace_listed');
 
   const total = entries.length;
   if (total < reqs.minDex) {
@@ -152,6 +165,7 @@ export async function checkPrestigeEligibility(userKey) {
 }
 
 export async function performPrestige(userKey) {
+  return withUserMutationLock(userKey, async () => {
   const eligibility = await checkPrestigeEligibility(userKey);
   if (!eligibility.eligible) return { success: false, reason: eligibility.reason, ...eligibility };
 
@@ -188,6 +202,7 @@ export async function performPrestige(userKey) {
     newLevelCap,
     coinsDeducted: reqs.minCoins
   };
+  });
 }
 
 /** Summon candle: exclusive spawn for summoner */
