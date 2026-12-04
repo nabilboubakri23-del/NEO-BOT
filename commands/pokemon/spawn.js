@@ -1,6 +1,5 @@
 /**
  * Spawn command - Force spawn a Pokemon (admin/creator only)
- * Ported from Kitsune's commands/pokemon/spawn.js
  */
 
 import { isOwner } from '../../systems/owners/ownerStore.js';
@@ -18,7 +17,6 @@ export default {
   scope: 'group',
   permission: 'owner',
   async execute(sock, message, args, ctx) {
-    // Check if user is owner (bot owner)
     if (!ctx.access.isCreator && !await isOwner(message)) {
       return message.reply(box('ACCESS DENIED', [
         `❌ *ACCESS DENIED* ❌`,
@@ -30,7 +28,6 @@ export default {
     const pokemonName = args.join(' ').trim();
     const groupId = message.chat;
 
-    // Check if there's already an active spawn
     if (pokemonStore.getActiveSpawn(groupId)) {
       return message.reply(box('Spawn Exists', [
         '⚠️ _There is already an active spawn in this group!_',
@@ -38,10 +35,10 @@ export default {
       ]));
     }
 
-    const spawn = pokemonStore.forceSpawnPokemon(groupId, pokemonName);
+    const spawn = await pokemonStore.forceSpawnPokemon(groupId, pokemonName);
     if (!spawn) {
       return message.reply(box('Not Found', [
-        `❌ _Could not find a Pokémon named "${pokemonName}"._`
+        `❌ _Could not find a Pokémon named "${pokemonName}"_`
       ]));
     }
 
@@ -62,7 +59,6 @@ export default {
         `⏳ _Hurry before it vanishes into the void!_`;
     }
 
-    // Send card image via native Baileys (url) with caption; fallback to text
     try {
       if (spawn.cardImage) {
         await sock.sendMessage(groupId, {
