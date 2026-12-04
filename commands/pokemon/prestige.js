@@ -1,16 +1,16 @@
 /**
- * Prestige - reset levels, raise cap, boost stats
+ * Prestige — reset Pokémon levels, raise level cap
  */
 import { personKey, senderOf } from '../../utils/targets.js';
 import { ensureAccount } from '../../systems/economy/economyStore.js';
-import { checkPrestigeEligibility, performPrestige } from '../../systems/pokemon/actions.js';
+import { checkPrestigeEligibility, performPrestige } from '../../systems/pokemon/progression.js';
 import { box } from '../../utils/formatter.js';
 
 export default {
   name: 'prestige',
   aliases: ['pokeprestige'],
   category: 'games',
-  description: 'Prestige to reset Pokémon levels and raise your level cap.',
+  description: 'Prestige to reset Pokémon levels and raise the level cap. Usage: .prestige [confirm]',
   usage: '[confirm]',
   scope: 'both',
   async execute(sock, message, args, ctx) {
@@ -23,22 +23,17 @@ export default {
     const reqs = eligibility.requirements;
 
     if (!eligibility.eligible) {
-      let fail = '';
-      if (eligibility.reason === 'insufficient_dex') {
-        fail = `📖 Pokémon: *${eligibility.have}/${reqs.minDex}*`;
-      } else if (eligibility.reason === 'insufficient_leveled') {
-        fail = `📊 Lv.${reqs.minPokemonLevel}+ : *${eligibility.have}/${reqs.minLeveledPokemon}*`;
-      } else if (eligibility.reason === 'insufficient_coins') {
-        fail = `💰 Coins: *${(eligibility.have || 0).toLocaleString()}/${reqs.minCoins.toLocaleString()}*`;
-      } else {
-        fail = `Reason: ${eligibility.reason}`;
-      }
+      const detail = {
+        insufficient_dex: `📖 Pokémon owned: *${eligibility.have}/${reqs.minDex}*`,
+        insufficient_leveled: `📊 Lv.${reqs.minPokemonLevel}+ Pokémon: *${eligibility.have}/${reqs.minLeveledPokemon}*`,
+        insufficient_coins: `💰 Coins: *${(eligibility.have || 0).toLocaleString()}/${reqs.minCoins.toLocaleString()}*`
+      }[eligibility.reason] || eligibility.reason;
 
       return message.reply(box('PRESTIGE — NOT ELIGIBLE', [
         `👤 ${name}`,
-        fail,
+        detail,
         '',
-        '*Requirements:*',
+        '📋 *Requirements:*',
         `• ${reqs.minDex} total Pokémon`,
         `• ${reqs.minLeveledPokemon} at Lv.${reqs.minPokemonLevel}+`,
         `• ${reqs.minCoins.toLocaleString()} PokéCoins`
@@ -53,10 +48,9 @@ export default {
         '',
         '⚠️ This will:',
         '• Reset ALL Pokémon to Lv.1',
-        `• Deduct ${reqs.minCoins.toLocaleString()} coins`,
-        `• Prestige → *${next}* (stats ×${next * 5})`,
-        `• Level cap → *${100 + next * 100}*`,
-        '• Reset daily/weekly/monthly cooldowns',
+        `• Cost *${reqs.minCoins.toLocaleString()}* coins`,
+        `• Raise prestige to *${next}* (stats ×${next * 5})`,
+        `• Unlock level cap *${100 + next * 100}*`,
         '',
         `Type \`${ctx.prefix}prestige confirm\` to proceed.`,
         '_This cannot be undone._'
@@ -69,9 +63,10 @@ export default {
     }
 
     await message.reply(box('PRESTIGE COMPLETE', [
-      `✨ *${name}*`,
-      `🌟 Prestige Level: *${result.newPrestige}*`,
-      `🔓 Level Cap: *${result.newLevelCap}*`,
+      '✨ *A new chapter begins!*',
+      `👤 ${name}`,
+      `🌟 Prestige: *${result.newPrestige}*`,
+      `🔓 Level cap: *${result.newLevelCap}*`,
       `💰 Spent: ${result.coinsDeducted.toLocaleString()}`,
       '📊 All Pokémon → Lv.1',
       `⚡ Stats multiplier: ×${result.newPrestige * 5}`
