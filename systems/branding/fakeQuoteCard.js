@@ -11,11 +11,11 @@
 
 import { getContentType, jidNormalizedUser } from 'baileys';
 import config from '../../config/config.js';
-import { circularThumb, thumbMime } from './circleThumb.js';
+import { prepareThumb, jpegSize } from './thumbPrep.js';
 
 const PIC_TTL_MS = 60 * 60 * 1000;
 const PIC_MAX = 200;
-const PIC_MAX_BYTES = 30 * 1024;
+const PIC_MAX_BYTES = 600 * 1024; // the full-size profile picture is ~640 px
 const PIC_TIMEOUT_MS = 2000;
 const NAME_MAX = 24;
 
@@ -23,14 +23,14 @@ const picCache = new Map(); // jid -> { buf: Buffer|null, at }
 
 const isJpeg = (buf) => Buffer.isBuffer(buf) && buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8;
 
-// Circular crop of a thumbnail; the square original if processing fails.
-const roundCache = new WeakMap(); // source buffer -> circular result (default thumbs are reused)
-const round = (buf) => {
+// Sharp square thumbnail; the original if processing fails.
+const prepCache = new WeakMap(); // source buffer -> prepared result (default thumbs are reused)
+const prep = (buf) => {
     if (!buf) return buf;
-    let out = roundCache.get(buf);
+    let out = prepCache.get(buf);
     if (!out) {
-        out = circularThumb(buf);
-        roundCache.set(buf, out);
+        out = prepareThumb(buf);
+        prepCache.set(buf, out);
     }
     return out;
 };
@@ -154,16 +154,29 @@ const displayName = async (raw) => {
 };
 
 // ---------- thumbnail ----------
+// One picture variant ('image' = full size, 'preview' = 96 px) as a JPEG buffer, or null.
+const fetchVariant = async (sock, jid, variant) => {
+    try {
+        const url = await Promise.race([
+            sock.profilePictureUrl(jid, variant),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('pp_timeout')), PIC_TIMEOUT_MS).unref?.())
+        ]);
+        if (!url) return null;
+        const res = await fetch(url, { signal: AbortSignal.timeout(PIC_TIMEOUT_MS) });
+        if (!res.ok) return null;
+        const buf = Buffer.from(await res.arrayBuffer());
+        return buf.length && buf.length <= PIC_MAX_BYTES && isJpeg(buf) ? buf : null;
+    } catch {
+        return null;
+    }
+};
+
+// Both variants are requested at once (total wait stays about 2 s); the full-size one gives a much
+// sharper result, the 96 px preview is the fallback.
 const fetchPicture = async (sock, jid) => {
-    const url = await Promise.race([
-        sock.profilePictureUrl(jid, 'preview'),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('pp_timeout')), PIC_TIMEOUT_MS).unref?.())
-    ]);
-    if (!url) return null;
-    const res = await fetch(url, { signal: AbortSignal.timeout(PIC_TIMEOUT_MS) });
-    if (!res.ok) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    return buf.length && buf.length <= PIC_MAX_BYTES && isJpeg(buf) ? round(buf) : null;
+    const [full, small] = await Promise.all([fetchVariant(sock, jid, 'image'), fetchVariant(sock, jid, 'preview')]);
+    const src = full || small;
+    return src ? prep(src) : null;
 };
 
 const profileThumb = async (sock, jid) => {
@@ -187,7 +200,7 @@ const defaultThumb = async () => {
         const { randomThumb } = await import('./thumbnailCard.js');
         for (let i = 0; i < 6; i++) {
             const buf = randomThumb();
-            if (isJpeg(buf)) return round(buf);
+            if (isJpeg(buf)) return prep(buf);
         }
     } catch {
         /* ignore */
@@ -271,13 +284,14 @@ export const buildRelayCard = async (sock, chatJid, ctx) => {
 export const cardQuotedMessage = (card) => {
     if (!card) return null;
     if (card.thumb) {
+        const size = jpegSize(card.thumb) || [96, 96];
         return {
             imageMessage: {
-                mimetype: thumbMime(card.thumb),
+                mimetype: 'image/jpeg',
                 caption: card.caption,
                 jpegThumbnail: card.thumb,
-                height: 96,
-                width: 96
+                width: size[0],
+                height: size[1]
             }
         };
     }
