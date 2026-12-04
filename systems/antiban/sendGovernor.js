@@ -3,7 +3,8 @@ import { isJidGroup, isJidNewsletter, jidNormalizedUser } from 'baileys';
 import config from '../../config/config.js';
 import { child } from '../../core/logger.js';
 import { TokenBucket } from './tokenBucket.js';
-import { applyFakeQ } from '../branding/fakeQuote.js';
+import { applyFakeQ, isFakeQEnabled } from '../branding/fakeQuote.js';
+import { buildCard } from '../branding/fakeQuoteCard.js';
 
 /**
  * Anti-ban send governor. Every outgoing message goes through it, whatever code sends it.
@@ -199,13 +200,32 @@ export const applySendGovernor = (sock, governor) => {
     if (sock.__governor) return sock;
     const send = sock.sendMessage.bind(sock);
     const relay = sock.relayMessage?.bind(sock);
+    // FakeQ builds its card from the incoming message (options.quoted), which can need a profile
+    // picture fetch. Preparation is chained per chat so replies still leave in the order they were sent.
+    const prep = new Map();
+    const fakeQSend = (jid, content, options) => {
+        const original = content;
+        const apply = (card) => {
+            const patched = applyFakeQ(content, content?.text || content?.caption || content?.conversation || '', card);
+            let opts = options;
+            // Baileys overwrites contextInfo when `quoted` is set, so drop it when the fake quote was applied.
+            if (patched !== original && opts?.quoted) opts = { ...opts, quoted: undefined };
+            return governor.run(jid, patched, () => send(jid, patched, opts));
+        };
+        const quoted = options?.quoted;
+        const wantsCard = quoted && !content?.delete && !content?.edit && !content?.react;
+        if (!wantsCard && !prep.has(jid)) return apply(null);
+        const before = prep.get(jid) || Promise.resolve();
+        const cardReady = before.then(() => (wantsCard ? buildCard(sock, quoted) : null)).catch(() => null);
+        const settled = cardReady.then(() => {});
+        prep.set(jid, settled);
+        settled.then(() => prep.get(jid) === settled && prep.delete(jid));
+        return cardReady.then(apply);
+    };
     sock.sendMessage = (jid, content, options) => {
         // Off by default (.fakeq on|off). When on, replaces the quote with the forged one.
-        const original = content;
-        content = applyFakeQ(content, content?.text || content?.caption || content?.conversation || '');
-        // Baileys overwrites contextInfo when `quoted` is set, so drop it when the fake quote was applied.
-        if (content !== original && options?.quoted) options = { ...options, quoted: undefined };
-        return governor.run(jid, content, () => send(jid, content, options));
+        if (!isFakeQEnabled()) return governor.run(jid, content, () => send(jid, content, options));
+        return fakeQSend(jid, content, options);
     };
     if (relay) sock.relayMessage = (jid, msg, opts) => governor.run(jid, null, () => relay(jid, msg, opts));
     sock.__governor = governor;
