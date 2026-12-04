@@ -1,12 +1,12 @@
 // commands/owner/fake.js
-// الأمر: .fake <هدف> <نص_مزيف> | <ردك> [--type=text|image|audio|video|sticker|doc] [--dur=12]
+// الأمر: .fake <mention|reply|number> <fakeText> | <yourReply> [--type=...] [--dur=...]
 // الصلاحية: owner فما فوق
-// تزييف اقتباس رسالة داخل صندوق الاقتباس (مع دعم أنواع الوسائط)
+// تزييف اقتباس رسالة داخل صندوق الاقتباس (نص/صورة/صوت/فيديو/ملصق/مستند)
 
+import crypto from 'node:crypto';
 import config from '../../config/config.js';
 import { child } from '../../core/logger.js';
 import { box } from '../../utils/formatter.js';
-import { resolveUserTarget } from '../../utils/targets.js';
 
 const log = child('fake');
 const P = config.bot.prefix;
@@ -14,77 +14,74 @@ const CMD = `${P}fake`;
 
 const panel = (title, lines) => box(title, lines);
 
-// ============ أنواع الوسائط المدعومة داخل الاقتباس ============
+// ============ أنواع الوسائط المدعومة ============
 const QUOTED_TYPES = new Set(['text', 'image', 'audio', 'video', 'sticker', 'doc']);
+
+// ============ أدوات مساعدة ============
+const dummyBytes32 = () => crypto.randomBytes(32); // Buffer حقيقي بدل string
 
 /**
  * بناء quotedMessage حسب النوع المطلوب
- * @param {string} type - text|image|audio|video|sticker|doc
- * @param {string} text - النص المزيف
- * @param {number} duration - مدة وهمية بالثواني (للصوت/الفيديو)
  */
 function buildQuotedMessage(type, text, duration = 0) {
+    const mediaMeta = {
+        url: 'https://mmg.whatsapp.net/fake',
+        fileSha256: dummyBytes32(),
+        fileEncSha256: dummyBytes32(),
+        mediaKey: dummyBytes32(),
+    };
+
     switch (type) {
         case 'image':
             return {
                 imageMessage: {
-                    url: 'https://mmg.whatsapp.net/fake',
+                    ...mediaMeta,
                     mimetype: 'image/jpeg',
                     caption: text,
-                    fileSha256: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
                     fileLength: 123456,
                     height: 1080,
                     width: 1920,
-                    mediaKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
                 },
             };
         case 'audio':
             return {
                 audioMessage: {
-                    url: 'https://mmg.whatsapp.net/fake',
+                    ...mediaMeta,
                     mimetype: 'audio/ogg; codecs=opus',
-                    fileSha256: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
                     fileLength: 12345,
                     seconds: Math.max(1, Math.min(3600, Number(duration) || 12)),
-                    ptt: true, // voice note
-                    mediaKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+                    ptt: true,
                 },
             };
         case 'video':
             return {
                 videoMessage: {
-                    url: 'https://mmg.whatsapp.net/fake',
+                    ...mediaMeta,
                     mimetype: 'video/mp4',
                     caption: text,
-                    fileSha256: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
                     fileLength: 1234567,
                     seconds: Math.max(1, Math.min(3600, Number(duration) || 15)),
                     height: 1080,
                     width: 1920,
-                    mediaKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
                 },
             };
         case 'sticker':
             return {
                 stickerMessage: {
-                    url: 'https://mmg.whatsapp.net/fake',
+                    ...mediaMeta,
                     mimetype: 'image/webp',
-                    fileSha256: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
                     fileLength: 54321,
                     isAnimated: false,
-                    mediaKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
                 },
             };
         case 'doc':
             return {
                 documentMessage: {
-                    url: 'https://mmg.whatsapp.net/fake',
+                    ...mediaMeta,
                     mimetype: 'application/pdf',
                     title: text || 'document.pdf',
                     fileName: text || 'document.pdf',
-                    fileSha256: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
                     fileLength: 98765,
-                    mediaKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
                 },
             };
         case 'text':
@@ -96,34 +93,31 @@ function buildQuotedMessage(type, text, duration = 0) {
 }
 
 /**
- * استخراج الخيارات (--type=, --dur=) من النص
+ * استخراج الخيارات --type و --dur من النص بالكامل (قبل التقسيم على |)
  */
-function extractOptions(text) {
+function extractOptions(input) {
     let type = 'text';
     let dur = 0;
 
-    text = text.replace(/--type=(\w+)/gi, (_, v) => {
-        if (QUOTED_TYPES.has(v.toLowerCase())) type = v.toLowerCase();
-        return '';
-    });
-    text = text.replace(/--dur=(\d+)/gi, (_, v) => {
-        dur = parseInt(v, 10);
+    let cleaned = input.replace(/--type=(text|image|audio|video|sticker|doc)\b/gi, (_, v) => {
+        type = v.toLowerCase();
         return '';
     });
 
-    return { type, dur, text: text.replace(/\s{2,}/g, ' ').trim() };
+    cleaned = cleaned.replace(/--dur=(\d+)\b/gi, (_, v) => {
+        const n = parseInt(v, 10);
+        if (Number.isFinite(n)) dur = n;
+        return '';
+    });
+
+    cleaned = cleaned.replace(/[ \t]{2,}/g, ' ').trim();
+    return { type, dur, text: cleaned };
 }
 
-/**
- * توليد stanzaId وهمي بصيغة WhatsApp
- */
 function fakeStanzaId() {
-    return '3EB0' + Math.random().toString(16).slice(2, 14).toUpperCase();
+    return '3EB0' + crypto.randomBytes(6).toString('hex').toUpperCase();
 }
 
-/**
- * حذف رسالة الأمر (إن كان البوت مشرفاً — يفشل بصمت)
- */
 async function deleteCommandMessage(sock, message) {
     try {
         await sock.sendMessage(message.key.remoteJid, { delete: message.key });
@@ -132,17 +126,35 @@ async function deleteCommandMessage(sock, message) {
     }
 }
 
+/**
+ * تصنيف رقم كـ JID صالح: هاتف دولي أم @lid
+ * - أرقام الهواتف الدولية: 10–15 رقم
+ * - @lid: يبدأ بـ 15+ رقم أو يبدأ بـ 2 ولا يحتوي على بادئة دولة معروفة
+ *   (نترك ذلك لتحديد المستخدم — نتحقق إن كان الرقم موجوداً في الـ store)
+ */
+function isLikelyLid(num, sock) {
+    // لو البوت يعرف lidMapping (Baileys أحياناً يوفره) — نتحقق منه
+    const store = sock?.store || sock?.authState?.store;
+    if (store?.contacts) {
+        for (const [jid, contact] of Object.entries(store.contacts)) {
+            if (jid.endsWith('@lid') && contact?.id?.replace(/\D/g, '') === num) return true;
+        }
+    }
+    // بدون خريطة: أرقام فائقة الطول (16+) على الأرجح @lid
+    return num.length >= 16;
+}
+
 export default {
     name: 'fake',
     aliases: ['fq', 'fakequote', 'fquote'],
     category: 'owner',
-    description: 'تزييف سياق الاقتباس (reply/mention/number) مع دعم وسائط وهمية.',
-    usage: '<mention|reply|number> <fakeText> | <yourReply> [--type=text|image|audio|video|sticker|doc] [--dur=seconds]',
+    description: 'تزييف سياق الاقتباس مع دعم وسائط وهمية.',
+    usage: '<mention|reply|number> <fakeText> | <yourReply> [--type=...] [--dur=seconds]',
     permission: 'owner',
 
     async execute(sock, message, args, ctx) {
-        // فحص احتياطي
-        if (!ctx.access.isOwner && !ctx.access.isCreator && !ctx.access.isRoot) {
+        // فحص احتياطي (permission يغطيه لكن نضمنه)
+        if (!ctx?.access?.isOwner && !ctx?.access?.isCreator && !ctx?.access?.isRoot) {
             return message.reply(panel('FAKE', ['Access denied.', 'Owner rank or higher required.']));
         }
 
@@ -152,30 +164,24 @@ export default {
                 panel('FAKE HELP', [
                     `${CMD} @user fakeText | yourReply`,
                     `${CMD} 2126xxxxxxx fakeText | yourReply`,
-                    `(or reply to a message) ${CMD} fakeText | yourReply`,
+                    `(reply) ${CMD} fakeText | yourReply`,
                     '',
                     'Options:',
                     '  --type=text|image|audio|video|sticker|doc',
-                    '  --dur=seconds   (audio/video duration)',
-                    '',
-                    'Examples:',
-                    `  ${CMD} @ali hello there | hi 👋`,
-                    `  ${CMD} @ali see this pic | wow --type=image`,
-                    `  ${CMD} @ali voice note | lol --type=audio --dur=25`,
+                    '  --dur=seconds',
                 ])
             );
         }
 
-        // ----- دمج args في نص واحد -----
-        let raw = args.join(' ');
+        // ----- استخراج الخيارات من النص الكامل أولاً -----
+        const rawWithOpts = args.join(' ');
+        const { type, dur, text: raw } = extractOptions(rawWithOpts);
+
         if (!raw.includes('|')) {
             return message.reply(
                 panel('FAKE', [
                     'Missing separator `|`.',
-                    '',
-                    'Usage:',
-                    `${CMD} <target> <fakeText> | <yourReply>`,
-                    `Example: ${CMD} @ali hello | hi`,
+                    `Usage: ${CMD} <target> <fakeText> | <yourReply>`,
                 ])
             );
         }
@@ -185,35 +191,40 @@ export default {
         let leftPart = raw.slice(0, pipeIdx).trim();
         const replyText = raw.slice(pipeIdx + 1).trim();
 
-        // ----- استخراج الخيارات من الطرف الأيسر -----
-        const { type, dur, text: cleanedLeft } = extractOptions(leftPart);
-        leftPart = cleanedLeft;
-
-        // ----- تحديد الهدف (mention / reply / number) -----
+        // ----- استخراج السياق -----
         const contextInfo = message.message?.extendedTextMessage?.contextInfo || {};
         const mentionedJid = contextInfo.mentionedJid?.[0];
         const quotedParticipant = contextInfo.participant;
+        const chatJid = message.key.remoteJid;
+        const isGroup = chatJid?.endsWith('@g.us');
 
         let targetJid = null;
         let fakeText = leftPart;
 
+        // ----- تحديد الهدف بالأولوية: mention > number > reply > DM -----
         if (mentionedJid) {
-            // الحالة 1: منشن
+            // 1) منشن
             targetJid = mentionedJid;
             fakeText = fakeText.replace(/@\d+/g, '').trim();
-        } else if (quotedParticipant && message.key.remoteJid?.endsWith('@g.us')) {
-            // الحالة 2: رد — فقط في المجموعات (في الخاص، quotedParticipant = هوية البوت)
-            targetJid = quotedParticipant;
         } else {
-            // الحالة 3: رقم في بداية النص
+            // 2) رقم في بداية النص
             const firstWord = fakeText.split(/\s+/)[0] || '';
             const cleanNumber = firstWord.replace(/[^0-9]/g, '');
-            if (cleanNumber.length >= 7) {
-                // دعم @lid إن كان الرقم داخل النطاق الحديث (طويل)
-                targetJid = cleanNumber.length >= 15
-                    ? `${cleanNumber}@lid`
-                    : `${cleanNumber}@s.whatsapp.net`;
+
+            if (cleanNumber.length >= 10 && cleanNumber.length <= 15) {
+                // رقم هاتف دولي عادي
+                targetJid = `${cleanNumber}@s.whatsapp.net`;
                 fakeText = fakeText.slice(firstWord.length).trim();
+            } else if (isLikelyLid(cleanNumber, sock)) {
+                // @lid
+                targetJid = `${cleanNumber}@lid`;
+                fakeText = fakeText.slice(firstWord.length).trim();
+            } else if (quotedParticipant && isGroup) {
+                // 3) رد في مجموعة
+                targetJid = quotedParticipant;
+            } else if (!isGroup && chatJid) {
+                // 4) في الخاص: الطرف الآخر
+                targetJid = chatJid;
             }
         }
 
@@ -222,7 +233,7 @@ export default {
             return message.reply(
                 panel('FAKE', [
                     'Could not detect target.',
-                    'Use: mention, reply, or full number.',
+                    'Use: mention, reply, or full international number.',
                 ])
             );
         }
@@ -236,31 +247,22 @@ export default {
         // ----- بناء quotedMessage -----
         const quotedMessage = buildQuotedMessage(type, fakeText, dur);
 
-        // ----- إرسال الرسالة المزيّفة -----
+        // ----- إرسال بدون { quoted: message } لتجنب تصادم contextInfo -----
         try {
-            await sock.sendMessage(
-                message.key.remoteJid,
-                {
-                    text: replyText,
-                    contextInfo: {
-                        stanzaId: fakeStanzaId(),
-                        participant: targetJid,
-                        remoteJid: message.key.remoteJid.endsWith('@g.us')
-                            ? message.key.remoteJid
-                            : undefined,
-                        quotedMessage,
-                        mentionedJid: [targetJid],
-                    },
+            await sock.sendMessage(chatJid, {
+                text: replyText,
+                contextInfo: {
+                    stanzaId: fakeStanzaId(),
+                    participant: targetJid,
+                    remoteJid: isGroup ? chatJid : undefined,
+                    quotedMessage,
+                    mentionedJid: [targetJid],
                 },
-                { quoted: message }
-            );
+            });
 
-            log.warn(
-                { target: targetJid, type, dur, by: message.sender },
-                'Fake quote sent'
-            );
+            log.warn({ target: targetJid, type, dur, by: message.sender }, 'Fake quote sent');
 
-            // ----- حذف رسالة الأمر (اختياري، يفشل بصمت) -----
+            // حذف رسالة الأمر (اختياري)
             await deleteCommandMessage(sock, message);
         } catch (err) {
             log.error({ err: err.message }, 'Failed to send fake quote');
