@@ -9,6 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
+import config from '../../config/config.js';
 import { child } from '../../core/logger.js';
 import { cardQuotedMessage } from './fakeQuoteCard.js';
 
@@ -91,6 +92,58 @@ function normalizeCtx(ctx, defaultCtx) {
         participant: WA_PARTICIPANT,
         quotedMessage: ctx.quotedMessage || defaultCtx.quotedMessage,
     };
+}
+
+const WRAPPERS = ['viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension', 'ephemeralMessage', 'documentWithCaptionMessage'];
+const unwrapForRelay = (msg) => {
+    let cur = msg;
+    for (let i = 0; i < 4 && cur; i++) {
+        const w = WRAPPERS.find((k) => cur[k]?.message);
+        if (!w) break;
+        cur = cur[w].message;
+    }
+    return cur;
+};
+
+/**
+ * Relay path (menus, buttons, lists, carousels, sound stickers: messages built with the Button/Carousel
+ * builders or generateWAMessageFromContent and sent through relayMessage). Returns the part of the
+ * message that can carry a quote, or null when it must stay untouched (reactions, protocol messages,
+ * stamps, pins, anything that is not a visible message).
+ */
+export function quotableRelayTarget(msg) {
+    if (!msg || typeof msg !== 'object') return null;
+    if (msg.messageContextInfo?.messageAssociation) return null;
+    const inner = unwrapForRelay(msg);
+    if (!inner || typeof inner !== 'object') return null;
+    if (inner.protocolMessage || inner.reactionMessage || inner.keepInChatMessage || inner.pollUpdateMessage) return null;
+    if (inner.interactiveMessage) return { holder: inner.interactiveMessage };
+    for (const type of MSG_TYPES_WITH_CTX) {
+        const part = inner[type];
+        if (part && (part.contextInfo?.stanzaId || part.contextInfo?.quotedMessage)) return { holder: part };
+    }
+    return null;
+}
+
+/** Existing quote context of a relayed message, if it has one. */
+export const relayContext = (msg) => quotableRelayTarget(msg)?.holder?.contextInfo || null;
+
+/**
+ * Puts the fake quote on a relayed message. The real quoted command is replaced by the card, and the
+ * other context fields (forward header, mentions, expiration) are kept. Mutates and returns `msg`.
+ */
+export function applyFakeQRelay(msg, card = null) {
+    if (!isFakeQEnabled()) return msg;
+    const target = quotableRelayTarget(msg);
+    if (!target) return msg;
+    const { stanzaId, participant, quotedMessage, ...rest } = target.holder.contextInfo || {};
+    target.holder.contextInfo = {
+        ...rest,
+        stanzaId: newStanzaId(),
+        participant: WA_PARTICIPANT,
+        quotedMessage: cardQuotedMessage(card) || { conversation: config.bot.name }
+    };
+    return msg;
 }
 
 /**

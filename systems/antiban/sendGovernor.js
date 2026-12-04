@@ -3,8 +3,8 @@ import { isJidGroup, isJidNewsletter, jidNormalizedUser } from 'baileys';
 import config from '../../config/config.js';
 import { child } from '../../core/logger.js';
 import { TokenBucket } from './tokenBucket.js';
-import { applyFakeQ, isFakeQEnabled } from '../branding/fakeQuote.js';
-import { buildCard } from '../branding/fakeQuoteCard.js';
+import { applyFakeQ, applyFakeQRelay, relayContext, quotableRelayTarget, isFakeQEnabled } from '../branding/fakeQuote.js';
+import { buildCard, buildAutoCard, buildRelayCard } from '../branding/fakeQuoteCard.js';
 
 /**
  * Anti-ban send governor. Every outgoing message goes through it, whatever code sends it.
@@ -203,31 +203,58 @@ export const applySendGovernor = (sock, governor) => {
     // FakeQ builds its card from the incoming message (options.quoted), which can need a profile
     // picture fetch. Preparation is chained per chat so replies still leave in the order they were sent.
     const prep = new Map();
+    // Runs `build` after the previous card preparation of the same chat, so order is kept.
+    const chained = (jid, build) => {
+        const before = prep.get(jid) || Promise.resolve();
+        const ready = before.then(build).catch(() => null);
+        const settled = ready.then(() => {});
+        prep.set(jid, settled);
+        settled.then(() => prep.get(jid) === settled && prep.delete(jid));
+        return ready;
+    };
+    const isSkippedChat = (jid) => /@newsletter$|^status@broadcast$/.test(String(jid));
     const fakeQSend = (jid, content, options) => {
         const original = content;
+        const isAct = !content || content.delete || content.edit || content.react;
+        const quoted = options?.quoted;
+        // Replies quote the command that triggered them. Automatic messages (XP notices, alerts) have
+        // no command: the card is built from the notification's target user, or a neutral bot card.
+        const auto = !quoted && !isAct && !isSkippedChat(jid) && !content.contextInfo?.quotedMessage;
         const apply = (card) => {
-            const patched = applyFakeQ(content, content?.text || content?.caption || content?.conversation || '', card);
+            const fallback = card || (auto ? { caption: config.bot.name, thumb: null } : null);
+            const patched = applyFakeQ(content, auto ? '' : content?.text || content?.caption || content?.conversation || '', fallback);
             let opts = options;
             // Baileys overwrites contextInfo when `quoted` is set, so drop it when the fake quote was applied.
             if (patched !== original && opts?.quoted) opts = { ...opts, quoted: undefined };
             return governor.run(jid, patched, () => send(jid, patched, opts));
         };
-        const quoted = options?.quoted;
-        const wantsCard = quoted && !content?.delete && !content?.edit && !content?.react;
-        if (!wantsCard && !prep.has(jid)) return apply(null);
-        const before = prep.get(jid) || Promise.resolve();
-        const cardReady = before.then(() => (wantsCard ? buildCard(sock, quoted) : null)).catch(() => null);
-        const settled = cardReady.then(() => {});
-        prep.set(jid, settled);
-        settled.then(() => prep.get(jid) === settled && prep.delete(jid));
-        return cardReady.then(apply);
+        const build = quoted && !isAct ? () => buildCard(sock, quoted) : auto ? () => buildAutoCard(sock, jid, content) : null;
+        if (!build && !prep.has(jid)) return apply(null);
+        return chained(jid, () => (build ? build() : null)).then(apply);
     };
     sock.sendMessage = (jid, content, options) => {
         // Off by default (.fakeq on|off). When on, replaces the quote with the forged one.
-        if (!isFakeQEnabled()) return governor.run(jid, content, () => send(jid, content, options));
+        if (!isFakeQEnabled() || isSkippedChat(jid)) return governor.run(jid, content, () => send(jid, content, options));
         return fakeQSend(jid, content, options);
     };
-    if (relay) sock.relayMessage = (jid, msg, opts) => governor.run(jid, null, () => relay(jid, msg, opts));
+    // Relayed messages (menus, buttons, lists, carousels, sound stickers) skip sendMessage, so they get the
+    // fake quote here. Reactions, protocol messages, stamps and edits are left exactly as they are.
+    if (relay) {
+        sock.relayMessage = (jid, msg, opts) => {
+            if (!isFakeQEnabled() || isSkippedChat(jid) || !quotableRelayTarget(msg)) {
+                return governor.run(jid, null, () => relay(jid, msg, opts));
+            }
+            const ctx = relayContext(msg);
+            return chained(jid, () => buildRelayCard(sock, jid, ctx)).then((card) => {
+                try {
+                    applyFakeQRelay(msg, card);
+                } catch {
+                    /* send it unquoted rather than lose it */
+                }
+                return governor.run(jid, null, () => relay(jid, msg, opts));
+            });
+        };
+    }
     sock.__governor = governor;
     return sock;
 };
