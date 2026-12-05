@@ -8,12 +8,14 @@ import {
     tallyVotes, team, winnersOf, wordFor
 } from '../systems/games/impostor/engine.js';
 import { playerStats, recordGame, topPlayers } from '../systems/games/impostor/stats.js';
+import { NARRATOR, line } from '../systems/games/impostor/story.js';
+import { resolveIdentity } from '../systems/identity/identityResolver.js';
 
 /**
  * 🚀 سفينة الظلال — Impostor × Among Us, one game per group.
  *
- * Lobby in the group; players join from their private chat through a wa.me button
- * (so the bot may DM them: no cold DMs). Each round:
+ * Lobby and joining happen in the group (the bot mentions every player); the identity system
+ * resolves each player's number and LID so DMs and mentions reach the right person. Each round:
  *   1. clues      every living player, in turn, sends a one-to-three word clue in the group
  *   2. discussion tasks (DM mini puzzles fill the ship's task bar) and impostor sabotages
  *   3. vote       interactive list in the group (in private during a blackout)
@@ -36,7 +38,7 @@ const byKey = new Map(); // person key (number or LID) → { chat, id }
 // ── Identity helpers ─────────────────────────────────────────────────────
 
 const digits = (v) => String(v || '').replace(/\D/g, '');
-const keysOf = (m) => [...new Set([digits(m.senderNumber), digits(m.senderLid)].filter(Boolean))];
+const keysOf = (m) => [...new Set([m.senderNumber, m.senderLid, m.identity?.number, m.identity?.lid].map(digits).filter(Boolean))];
 const findPlayer = (m) => {
     for (const k of keysOf(m)) {
         const hit = byKey.get(k);
@@ -47,7 +49,6 @@ const findPlayer = (m) => {
 const tag = (game, id) => `@${game.mentionJid[id].split('@')[0]}`;
 const nameOf = (game, id) => game.names[id];
 const allMentions = (game) => game.order.map((id) => game.mentionJid[id]);
-const botNumber = (sock) => String(sock.user?.id || '').split('@')[0].split(':')[0];
 const newCode = () => {
     let code;
     do code = String(Math.floor(1000 + Math.random() * 9000));
@@ -100,37 +101,54 @@ const enter = (game, phase) => {
 
 // ── Lobby ────────────────────────────────────────────────────────────────
 
-const lobbyCard = (game) => {
-    const link = `https://wa.me/${botNumber(game.sock)}?text=${encodeURIComponent(`${P}${CMD} join ${game.code}`)}`;
+const lobbyCard = (game, intro = false) => {
     const body = frame(TITLE, [
-        `🎮 ردهة جديدة — الرمز: *${game.code}*`,
-        `🧭 النمط: ${game.mode === MODES.undercover ? 'المتخفي (المحتال لا يعلم أنه محتال)' : 'الكلاسيكي (قتل ليلي وتخريب)'}`,
+        intro ? `${NARRATOR}: ${line('lobby')}` : null,
+        intro ? '' : null,
+        `🎮 الردهة مفتوحة — النمط: ${game.mode === MODES.undercover ? '🎭 المتخفي (الدخيل لا يعلم أنه دخيل)' : '🔪 الكلاسيكي (قتل ليلي وتخريب)'}`,
         '',
-        `👥 اللاعبون (${game.order.length}/${LIMITS.max}):`,
-        ...(game.order.length ? game.order.map((id, i) => `${i + 1}. ${nameOf(game, id)}`) : ['— لا أحد بعد —']),
+        `👥 الطاقم (${game.order.length}/${LIMITS.max}):`,
+        ...(game.order.length ? game.order.map((id, i) => `${i + 1}. ${tag(game, id)}`) : ['— لا أحد بعد —']),
         '',
-        '📥 للانضمام اضغط «انضم من الخاص» وأرسل الرسالة الجاهزة.',
-        `أو أرسل للبوت في الخاص: ${P}${CMD} join ${game.code}`,
+        `✋ للانضمام: اضغط «انضم» أو اكتب ${P}${CMD} join`,
         `▶️ يبدأ المضيف عند اكتمال ${LIMITS.min} لاعبين على الأقل.`
     ]);
     return sendButtons(game.sock, game.chat, {
         body,
         footer: 'Impostor × Among Us',
+        mentions: allMentions(game),
         buttons: [
-            { type: 'url', text: '📥 انضم من الخاص', url: link },
-            { type: 'reply', text: '▶️ ابدأ اللعبة', id: `${CMD}:start:${game.code}` },
+            { type: 'reply', text: '✋ انضم', id: `${CMD}:join:${game.code}` },
+            { type: 'reply', text: '▶️ ابدأ الرحلة', id: `${CMD}:start:${game.code}` },
             { type: 'reply', text: '❌ إلغاء', id: `${CMD}:cancel:${game.code}` }
         ]
-    }, { fallbackText: `${body}\n\n🔗 ${link}\n${P}${CMD} start · ${P}${CMD} end` }).catch(() => null);
+    }, { fallbackText: `${body}\n\n${P}${CMD} join · ${P}${CMD} start · ${P}${CMD} end` }).catch(() => say(game, [body]));
+};
+
+/** The player's identity through the identity system: number, LID, and the JIDs to reach them. */
+const identify = async (sock, message) => {
+    const id = message.identity?.isResolved ? message.identity : await resolveIdentity(sock, {
+        jid: message.sender,
+        senderNumber: message.senderNumber,
+        senderLid: message.senderLid,
+        participantAlt: message.raw?.key?.participantAlt
+    }).catch(() => null);
+    return {
+        number: digits(id?.number || message.senderNumber),
+        lid: digits(id?.lid || message.senderLid),
+        pnJid: id?.pnJid || null,
+        lidJid: id?.lidJid || null
+    };
 };
 
 const createGame = async (sock, message, args) => {
     if (!message.isGroup) return message.reply(frame(TITLE, ['أنشئ الردهة من داخل مجموعة.']));
     if (games.has(message.chat)) return message.reply(frame(TITLE, [`توجد لعبة قائمة هنا. ${P}${CMD} status`]));
+    if (findPlayer(message)) return message.reply(frame(TITLE, ['أنت مسجل في لعبة أخرى.']));
     const mode = /خفي|متخفي|undercover|uc/i.test(args.join(' ')) ? MODES.undercover : MODES.classic;
     const game = {
         sock, chat: message.chat, code: newCode(), mode, phase: 'lobby', token: 0, timers: {},
-        host: null, hostKeys: keysOf(message), hostName: message.pushName || 'المضيف',
+        host: null, hostKeys: keysOf(message),
         order: [], names: {}, who: {}, dm: {}, mentionJid: {}, clues: [], votes: {}, night: {},
         pendingTask: {}, roundTasks: {}, emergencyUsed: {}, sabotageNext: null, reactor: null
     };
@@ -140,37 +158,43 @@ const createGame = async (sock, message, args) => {
         await say(game, ['⏰ أُغلقت الردهة لعدم البدء خلال 10 دقائق.']);
         destroy(game);
     });
-    await lobbyCard(game);
+    await addPlayer(game, sock, message, { quiet: true });
+    await lobbyCard(game, true);
 };
 
 const isHost = (game, m) => keysOf(m).some((k) => game.hostKeys.includes(k));
 
-const joinGame = async (sock, message, code) => {
-    if (message.isGroup) {
-        const game = games.get(message.chat);
-        if (!game || game.phase !== 'lobby') return message.reply(frame(TITLE, ['لا توجد ردهة مفتوحة هنا.']));
-        return lobbyCard(game);
+const addPlayer = async (game, sock, message, { quiet = false } = {}) => {
+    if (game.phase !== 'lobby') return message.reply(frame(TITLE, ['⛔ أقلعت السفينة بالفعل. انتظر الرحلة القادمة.']));
+    const already = findPlayer(message);
+    if (already) {
+        return message.reply(frame(TITLE, [already.game === game ? '✅ أنت على متن السفينة بالفعل.' : 'أنت مسجل في لعبة في مجموعة أخرى.']));
     }
-    const chat = byCode.get(String(code || '').trim());
-    const game = chat && games.get(chat);
-    if (!game) return message.reply(frame(TITLE, ['❌ رمز غير صالح أو انتهت الردهة.', `مثال: ${P}${CMD} join 1234`]));
-    if (game.phase !== 'lobby') return message.reply(frame(TITLE, ['⛔ بدأت اللعبة بالفعل.']));
-    if (findPlayer(message)) return message.reply(frame(TITLE, ['أنت مسجل في لعبة أخرى أو في هذه بالفعل.']));
-    if (game.order.length >= LIMITS.max) return message.reply(frame(TITLE, [`اكتمل العدد (${LIMITS.max}).`]));
-    const keys = keysOf(message);
-    if (!keys.length) return message.reply(frame(TITLE, ['تعذر تحديد هويتك.']));
+    if (game.order.length >= LIMITS.max) return message.reply(frame(TITLE, [`🚫 امتلأت السفينة (${LIMITS.max}).`]));
+    const who = await identify(sock, message);
+    const keys = [...new Set([who.number, who.lid, ...keysOf(message)].filter(Boolean))];
+    if (!keys.length) return message.reply(frame(TITLE, ['تعذر التعرف على رقمك. أعد المحاولة.']));
     const id = keys[0];
-    let name = (message.pushName || `لاعب ${game.order.length + 1}`).slice(0, 20);
+    let name = (message.pushName || `رائد ${game.order.length + 1}`).slice(0, 20);
     if (game.order.some((p) => normalize(game.names[p]) === normalize(name))) name = `${name} ${game.order.length + 1}`;
     game.order.push(id);
     game.names[id] = name;
-    game.dm[id] = message.chat;
-    game.who[id] = { number: digits(message.senderNumber), lid: digits(message.senderLid) };
-    game.mentionJid[id] = message.senderNumber ? `${digits(message.senderNumber)}@s.whatsapp.net` : `${digits(message.senderLid)}@lid`;
+    game.who[id] = { number: who.number, lid: who.lid };
+    // Mention with the JID the group itself uses for this member; DM the phone JID when known.
+    game.mentionJid[id] = message.sender || who.pnJid || who.lidJid;
+    game.dm[id] = who.pnJid || who.lidJid || message.sender;
     for (const k of keys) byKey.set(k, { chat: game.chat, id });
     if (!game.host && keys.some((k) => game.hostKeys.includes(k))) game.host = id;
-    await message.reply(frame(TITLE, [`✅ انضممت إلى الردهة ${game.code} باسم «${name}».`, 'ستصلك بطاقتك السرية هنا عند البدء. لا تكشفها لأحد! 🤫']));
-    await say(game, [`🧑‍🚀 صعد ${tag(game, id)} إلى السفينة (${game.order.length}/${LIMITS.max}).`], [game.mentionJid[id]]);
+    if (quiet) return;
+    await say(game, [`🧑‍🚀 صعد ${tag(game, id)} إلى السفينة (${game.order.length}/${LIMITS.max}).`, `👥 ${game.order.map((p) => tag(game, p)).join(' ')}`], allMentions(game));
+};
+
+const joinGame = async (sock, message) => {
+    if (!message.isGroup) return message.reply(frame(TITLE, ['🚪 الانضمام من داخل المجموعة: اكتب هناك ' + `${P}${CMD} join`]));
+    const game = games.get(message.chat);
+    if (!game) return message.reply(frame(TITLE, [`لا توجد ردهة. افتح واحدة: ${P}${CMD} new`]));
+    game.sock = sock;
+    return addPlayer(game, sock, message);
 };
 
 const leaveGame = async (message) => {
@@ -237,7 +261,9 @@ const startGame = async (game, message) => {
     }
     const n = game.order.length;
     await say(game, [
-        `🚀 انطلقت السفينة بـ ${n} لاعبين!`,
+        `${NARRATOR}: ${line('launch', { count: n })}`,
+        '',
+        `🚀 الطاقم: ${game.order.map((id) => tag(game, id)).join(' ')}`,
         `🔪 المحتالون: ${aliveImpostors(game).length} · 📂 الفئة: ${game.category}`,
         `🎭 أدوار خاصة: ${game.order.map((id) => roleOf(game, id)).filter((r) => ![ROLES.crew, ROLES.impostor].includes(r)).map((r) => ROLE_INFO[r].emoji + ' ' + ROLE_INFO[r].name).join('، ') || 'لا يوجد'}`,
         `🛠️ شريط المهام: ${progressBar(game.tasksDone, game.tasksNeeded)}`,
@@ -264,6 +290,8 @@ const nextRound = async (game) => {
     game.turn = -1;
     enter(game, 'clues');
     await say(game, [
+        line('round', { round: game.round }),
+        '',
         `🔔 الجولة ${game.round} — مرحلة التلميحات`,
         game.comms ? '📡 الاتصالات مشوّشة! أرسل تلميحك للبوت في الخاص عند دورك.' : 'يكتب كل لاعب تلميحه في المجموعة عند دوره.',
         `الترتيب: ${game.turnOrder.map((id) => nameOf(game, id)).join(' ← ')}`
@@ -279,12 +307,22 @@ const nextTurn = async (game) => {
     enter(game, 'clues');
     await say(game, [`🎙️ دورك يا ${tag(game, id)}: أرسل تلميحك (${TIME.clue / SEC} ثانية).`], [game.mentionJid[id]]);
     if (game.comms) await dm(game, id, ['📡 أرسل تلميحك هنا الآن (كلمة إلى ثلاث كلمات).']);
+    const turn = game.turn;
     schedule(game, TIME.clue, async () => {
+        if (!claimTurn(game, turn)) return;
         game.stats[id].silent += 1;
         game.clues.push({ id, text: '🤐 (صمت)' });
         await say(game, [`⏳ انتهى وقت ${tag(game, id)} دون تلميح… صمت مريب 🤨`], [game.mentionJid[id]]);
         return nextTurn(game);
     });
+};
+
+/** One clue (or one timeout) per turn, even when messages and the timer race each other. */
+const claimTurn = (game, turn) => {
+    if (game.turn !== turn || game.claimed === `${game.round}:${turn}`) return false;
+    game.claimed = `${game.round}:${turn}`;
+    clearTimer(game);
+    return true;
 };
 
 const submitClue = async (game, id, text, message) => {
@@ -293,14 +331,16 @@ const submitClue = async (game, id, text, message) => {
     if (words.length > 3 || clean.length > 40) {
         return message.reply(frame(TITLE, ['✋ التلميح من كلمة إلى ثلاث كلمات فقط (40 حرفاً كحد أقصى).']));
     }
+    if (!claimTurn(game, game.turn)) return;
+    // Only check against the word this player was given: rejecting an impostor's lucky guess would confirm it.
     const ownWord = wordFor(game, id);
-    if ((ownWord && leaksWord(clean, ownWord)) || leaksWord(clean, game.word)) {
+    if (ownWord && leaksWord(clean, ownWord)) {
         game.stats[id].silent += 1;
         game.clues.push({ id, text: '⛔ (تلميح مرفوض)' });
         await say(game, [`⛔ تلميح ${tag(game, id)} كشف الكلمة فرُفض وحُذف من السجل!`], [game.mentionJid[id]]);
         return nextTurn(game);
     }
-    game.clues.push({ id, text: clean });
+    game.clues.push({ id, text: clean, ok: true });
     if (game.comms) await message.reply(frame(TITLE, ['📡 استُلم تلميحك.']));
     else await message.react('✅').catch(() => {});
     return nextTurn(game);
@@ -319,8 +359,9 @@ const endClues = async (game) => {
 const startDiscussion = async (game) => {
     enter(game, 'discuss');
     const body = frame(TITLE, [
+        `${NARRATOR}: ${line('discuss')}`,
+        '',
         `💬 النقاش — ${TIME.discuss / SEC} ثانية`,
-        'من يبدو مريباً؟ دافعوا عن تلميحاتكم!',
         `🛠️ المهام: ${progressBar(game.tasksDone, game.tasksNeeded)}`,
         `🚨 لكل لاعب حي «تصويت فوري» واحد في اللعبة كلها.`
     ]);
@@ -375,7 +416,7 @@ const startVote = async (game) => {
     } else {
         const menu = voteMenu(game, `🗳️ التصويت — الجولة ${game.round}`);
         await sendListMenu(game.sock, game.chat, menu, { fallbackText: frame(TITLE, voteFallback(game)) }).catch(() => null);
-        await say(game, [`⏱️ أمامكم ${TIME.vote / SEC} ثانية للتصويت.`]);
+        await say(game, [`${NARRATOR}: ${line('vote')}`, `⏱️ أمامكم ${TIME.vote / SEC} ثانية للتصويت.`]);
     }
     schedule(game, TIME.vote, () => endVote(game));
 };
@@ -401,6 +442,13 @@ const endVote = async (game) => {
     if (game.phase !== 'vote') return;
     enter(game, 'tally');
     clearTimer(game);
+    if (!game.clues.some((c) => c.ok) && !Object.keys(game.votes).length) {
+        game.idleRounds = (game.idleRounds || 0) + 1;
+        if (game.idleRounds >= 2) {
+            await say(game, ['💤 لا أحد يلعب منذ جولتين… عادت السفينة إلى المرفأ.', `🔑 الكلمة كانت: ${game.word}`]);
+            return destroy(game);
+        }
+    } else game.idleRounds = 0;
     const result = tallyVotes(game, game.votes);
     const lines = ['📊 نتيجة التصويت:'];
     const counts = Object.entries(result.counts).sort((a, b) => b[1] - a[1]);
@@ -411,6 +459,7 @@ const endVote = async (game) => {
     lines.push('');
     if (!result.ejected) {
         lines.push({ tie: '⚖️ تعادل! لم يُطرد أحد.', skip: '⏭️ قرر الطاقم التخطي.', novotes: '🦗 لم يصوّت أحد.' }[result.reason]);
+        lines.push(`${NARRATOR}: ${line('noEject')}`);
         await say(game, lines);
         return afterVote(game, null);
     }
@@ -418,7 +467,8 @@ const endVote = async (game) => {
     game.alive[ej] = false;
     for (const [v, t] of Object.entries(game.votes)) if (t === ej && team(game, ej) === 'impostor') game.stats[v].rightVotes += 1;
     const role = roleOf(game, ej);
-    lines.push(`🚀 قُذف ${tag(game, ej)} خارج السفينة…`);
+    const beat = role === ROLES.impostor ? 'ejectImpostor' : role === ROLES.jester ? 'ejectJester' : 'ejectInnocent';
+    lines.push(`${NARRATOR}: ${line(beat, { name: tag(game, ej) })}`);
     lines.push(role === ROLES.impostor ? `🔪 كان *محتالاً*! (${aliveImpostors(game).length} متبقٍ)` : role === ROLES.jester ? '🃏 كان *المهرج*… وهذا ما أراده تماماً!' : `😇 لم يكن محتالاً، بل ${ROLE_INFO[role].name}.`);
     await say(game, lines, [game.mentionJid[ej]]);
     return afterVote(game, ej);
@@ -452,7 +502,7 @@ const startNight = async (game) => {
     enter(game, 'night');
     game.night = {};
     const { killers, medic, detective } = nightRoles(game);
-    await say(game, [`🌘 حلّ الليل… أطفئوا الأضواء (${TIME.night / SEC} ثانية).`, 'أصحاب الأدوار: تحققوا من الخاص.']);
+    await say(game, [`${NARRATOR}: ${line('night')}`, `⏱️ ${TIME.night / SEC} ثانية — أصحاب الأدوار: تحققوا من الخاص.`]);
     const victims = alivePlayers(game).filter((id) => team(game, id) !== 'impostor');
     for (const k of killers) await dmList(game, k, targetMenu(game, 'kill', '🔪 من ستقتل الليلة؟', victims), ['🔪 من ستقتل؟', ...targetFallback(game, 'kill', victims)]);
     if (medic) {
@@ -500,10 +550,10 @@ const endNight = async (game) => {
     if (out.inspected && game.night.detective) {
         await dm(game, game.night.detective, [`🕵️ نتيجة الفحص: ${nameOf(game, out.inspected.id)} ${out.inspected.suspicious ? 'مريب جداً 🔴' : 'يبدو بريئاً 🟢'}`]);
     }
-    const lines = ['☀️ أشرق الصباح…'];
-    if (out.killed) lines.push(`🩸 عُثر على جثة ${tag(game, out.killed)}! أصبح شبحاً 👻 (ويستطيع إنجاز المهام).`);
-    else if (out.saved) lines.push('🩺 حاول المحتال القتل، لكن الطبيب أنقذ الضحية في اللحظة الأخيرة!');
-    else lines.push('😮‍💨 مرت الليلة بسلام.');
+    const lines = [];
+    if (out.killed) lines.push(`${NARRATOR}: ${line('body', { name: tag(game, out.killed) })}`, '👻 أصبح شبحاً، ويستطيع إنجاز المهام.');
+    else if (out.saved) lines.push(`${NARRATOR}: ${line('saved')}`);
+    else lines.push(`${NARRATOR}: ${line('quiet')}`);
     await say(game, lines, out.killed ? [game.mentionJid[out.killed]] : []);
     if (out.killed) await dm(game, out.killed, ['👻 لقد قُتلت. لا تكشف شيئاً في المجموعة، لكن يمكنك مساعدة الطاقم بالمهام.']);
     const win = checkWin(game);
@@ -638,6 +688,8 @@ const finish = async (game, result) => {
         `🏁 ${winnerTitle}`,
         REASONS[result.reason] || '',
         '',
+        `${NARRATOR}: ${line(result.reason === 'tasks' ? 'taskWin' : { crew: 'crewWin', impostor: 'impostorWin', jester: 'jesterWin' }[result.winner])}`,
+        '',
         `🔑 الكلمة السرية: *${game.word}*${game.mode === MODES.undercover ? ` · الكلمة المزيفة: *${game.decoy}*` : ''}`,
         '',
         '🎭 الأدوار:',
@@ -677,7 +729,7 @@ const HELP = [
     '🎮 *Impostor × Among Us*',
     '',
     `${P}${CMD} new [خفي] — ردهة جديدة (النمط المتخفي اختياري)`,
-    `${P}${CMD} join <الرمز> — انضم من الخاص`,
+    `${P}${CMD} join — انضم من داخل المجموعة`,
     `${P}${CMD} start — يبدأ المضيف (${LIMITS.min}–${LIMITS.max} لاعبين)`,
     `${P}${CMD} status · leave · end`,
     `${P}${CMD} task — مهمة قصيرة في الخاص`,
@@ -758,7 +810,7 @@ const execute = async (sock, message, args, ctx) => {
             return message.reply(frame(TITLE, HELP));
         }
         case 'new': return createGame(sock, message, rest);
-        case 'join': return joinGame(sock, message, rest[0]);
+        case 'join': return joinGame(sock, message);
         case 'start': {
             const game = games.get(message.chat);
             if (!game) return message.reply(frame(TITLE, [`لا توجد ردهة. ${P}${CMD} new`]));
@@ -802,6 +854,7 @@ const onSelect = async (sock, message, parts) => {
     const game = chat && games.get(chat);
     if (!game) return message.reply(frame(TITLE, ['انتهت هذه اللعبة.']));
     game.sock = sock;
+    if (action === 'join') return message.chat === game.chat ? addPlayer(game, sock, message) : null;
     if (action === 'start') return startGame(game, message);
     if (action === 'cancel') {
         if (!isHost(game, message)) return message.reply(frame(TITLE, ['المضيف وحده يلغي الردهة.']));
@@ -847,8 +900,8 @@ export default {
             aliases: ['imp', 'امبوستر', 'إمبوستر', 'among', 'amongus'],
             category: 'games',
             description: 'سفينة الظلال: إمبوستر × Among Us للمجموعات.',
-            usage: 'new [خفي] | join <code> | start | status | task | guess <word> | sabotage | stats [top] | end',
-            examples: ['new', 'new خفي', 'join 4821', 'stats top'],
+            usage: 'new [خفي] | join | start | status | task | guess <word> | sabotage | stats [top] | end',
+            examples: ['new', 'new خفي', 'join', 'stats top'],
             permission: 'public',
             cooldown: 1,
             execute,

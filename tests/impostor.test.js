@@ -117,8 +117,17 @@ test('full game through the plugin: lobby, DM join, roles, clues, vote and crew 
     const game = I.games.get(GROUP);
     assert.ok(game && game.phase === 'lobby');
 
-    for (const n of numbers) await I.execute(sock, msg(sock, `.impostor join ${game.code}`, { number: n }), ['join', game.code], ctx);
+    assert.equal(game.order.length, 1, 'the host is aboard from the start');
+    // Joining happens in the group; a private join is refused.
+    await I.execute(sock, msg(sock, '.impostor join', { number: numbers[1] }), ['join'], ctx);
+    assert.equal(game.order.length, 1);
+    await I.execute(sock, msg(sock, '.impostor join', { number: numbers[1], group: true }), ['join'], ctx);
+    await I.onSelect(sock, msg(sock, '', { number: numbers[2], group: true }), ['join', game.code]);
+    await I.execute(sock, msg(sock, '.impostor join', { number: numbers[3], group: true }), ['join'], ctx);
+    await I.execute(sock, msg(sock, '.impostor join', { number: numbers[3], group: true }), ['join'], ctx);
     assert.equal(game.order.length, 4);
+    const joinNote = sock.sent.filter((s) => s.jid === GROUP && s.content?.mentions?.length === 4);
+    assert.ok(joinNote.length, 'the bot mentions every player when someone joins');
 
     // Only the host can start.
     await I.execute(sock, msg(sock, '.impostor start', { number: numbers[1], group: true }), ['start'], ctx);
@@ -131,10 +140,14 @@ test('full game through the plugin: lobby, DM join, roles, clues, vote and crew 
     const impDm = sock.sent.filter((s) => s.jid === `${imp}@s.whatsapp.net`).map((s) => s.content?.text || '').join('\n');
     assert.ok(!impDm.includes(`*${game.word}*`), 'the impostor never receives the word');
 
-    // A leaking clue is refused; the others are accepted.
+    // A leaking clue is refused; a double message cannot use two turns; the others are accepted.
     const first = game.turnOrder[0];
     const crewFirst = engine.team(game, first) === 'crew';
-    await I.onMessage({ sock, message: msg(sock, crewFirst ? game.word : 'كلمة عادية', { number: first, group: true }) }, api);
+    await Promise.all([
+        I.onMessage({ sock, message: msg(sock, crewFirst ? game.word : 'كلمة عادية', { number: first, group: true }) }, api),
+        I.onMessage({ sock, message: msg(sock, 'ثانية', { number: first, group: true }) }, api)
+    ]);
+    assert.equal(game.turn, 1, 'one clue per turn');
     for (const id of game.turnOrder.slice(1)) await I.onMessage({ sock, message: msg(sock, 'تلميح', { number: id, group: true }) }, api);
     assert.equal(game.phase, 'discuss');
     if (crewFirst) assert.match(allText(sock), /رُفض/);
@@ -160,7 +173,7 @@ test('impostor word guess: right guess wins, wrong guess exposes', async () => {
         const sock = fakeSock();
         await I.execute(sock, msg(sock, '.imp new', { number: numbers[0], group: true }), ['new'], ctx);
         const game = I.games.get(GROUP);
-        for (const n of numbers) await I.execute(sock, msg(sock, `.imp join ${game.code}`, { number: n }), ['join', game.code], ctx);
+        for (const n of numbers.slice(1)) await I.execute(sock, msg(sock, '.imp join', { number: n, group: true }), ['join'], ctx);
         await I.execute(sock, msg(sock, '.imp start', { number: numbers[0], group: true }), ['start'], ctx);
         const imp = engine.impostors(game)[0];
         const guess = correct ? game.word : 'كلمة خاطئة';
@@ -172,5 +185,14 @@ test('impostor word guess: right guess wins, wrong guess exposes', async () => {
             assert.match(allText(sock), /خطأ/);
             assert.ok(!I.games.has(GROUP), 'the only impostor exposed → crew wins');
         }
+    }
+});
+
+test('story beats fill their placeholders', async () => {
+    const { BEATS, line } = await import('../systems/games/impostor/story.js');
+    for (const beat of Object.keys(BEATS)) {
+        const text = line(beat, { name: '@x', round: 2, count: 5 });
+        assert.ok(text.length > 10, beat);
+        assert.ok(!/\{\w+\}/.test(text), beat);
     }
 });
