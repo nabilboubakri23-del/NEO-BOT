@@ -137,6 +137,20 @@ export default {
         .filter(Boolean)
         .join('\n');
 
+    // newsletterMetadata key type differs between forks ('jid' upstream, 'id' in README)
+    const getMeta = async (jid) => {
+      let lastErr;
+      for (const type of ['jid', 'id']) {
+        try {
+          const m = await sock.newsletterMetadata(type, jid);
+          if (m) return m;
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      throw lastErr || new Error('تعذر جلب بيانات القناة');
+    };
+
     // ---- commands ----------------------------------------------------
     try {
       switch (sub) {
@@ -166,19 +180,29 @@ export default {
         case 'info':
         case 'معلومات': {
           const jid = await takeRef();
-          return reply(fmtMeta(await sock.newsletterMetadata('id', jid)));
+          return reply(fmtMeta(await getMeta(jid)));
         }
 
         case 'subs':
         case 'مشتركين': {
           const jid = await takeRef();
-          return reply(`المشتركون: ${await sock.newsletterSubscribers(jid)}`);
+          let n = null;
+          try {
+            n = await sock.newsletterSubscribers(jid);
+          } catch {}
+          if (n == null) n = (await getMeta(jid)).subscribers;
+          return reply(`المشتركون: ${n ?? 'غير متاح'}`);
         }
 
         case 'admins':
         case 'مشرفين': {
           const jid = await takeRef();
-          return reply(`عدد المشرفين: ${await sock.newsletterAdminCount(jid)}`);
+          const n = await sock.newsletterAdminCount(jid);
+          return reply(
+            n == null
+              ? 'غير متاح: يتطلب أن يكون حساب البوت مالك القناة أو مشرفًا فيها.'
+              : `عدد المشرفين: ${n}`,
+          );
         }
 
         case 'mine':
