@@ -9,6 +9,7 @@ import makeWASocket, {
     Browsers,
     DisconnectReason,
     fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,
     makeCacheableSignalKeyStore
 } from 'baileys';
 import config from '../config/config.js';
@@ -21,13 +22,69 @@ import { invalidateGroup, peekGroup } from '../systems/groups/groupCache.js';
 import { baileysLogger, child } from './logger.js';
 import { describeError } from '../utils/errors.js';
 import events from './events.js';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const log = child('connection');
 
 const REASONS = Object.fromEntries(Object.entries(DisconnectReason).map(([k, v]) => [v, k]));
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const VERSION_CACHE_PATH = process.env.WA_VERSION_CACHE_PATH || path.join(ROOT, 'storage', 'wa-version.json');
+const VERSION_FETCH_TIMEOUT_MS = 5000;
+// Every pre-handshake retry is a fresh WhatsApp registration attempt. When WhatsApp refuses
+// them (e.g. 405), rapid retries deepen the rate limit, so these delays are long and few.
+const PRE_HANDSHAKE_RETRY_DELAYS_MS = [30_000, 150_000];
+
+export const nextPreHandshakeDelay = (strikes) => PRE_HANDSHAKE_RETRY_DELAYS_MS[strikes - 1] ?? null;
+
 export const shouldRetryAuthHandshake = ({ wasAuthenticating, registered, handshakeReceived }) =>
     Boolean(wasAuthenticating && !registered && !handshakeReceived);
+
+const withTimeout = (promise, ms) => Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))
+]);
+
+const isValidVersion = (version) => Array.isArray(version) && version.length === 3 && version.every((n) => Number.isInteger(n));
+
+const readCachedVersion = async (cachePath) => {
+    try {
+        const parsed = JSON.parse(await readFile(cachePath, 'utf8'));
+        return isValidVersion(parsed?.version) ? parsed.version : null;
+    } catch {
+        return null;
+    }
+};
+
+const writeCachedVersion = async (cachePath, version) => {
+    try {
+        await mkdir(path.dirname(cachePath), { recursive: true });
+        await writeFile(cachePath, JSON.stringify({ version, fetchedAt: new Date().toISOString() }));
+    } catch { /* the cache is best-effort */ }
+};
+
+/**
+ * Resolves a WhatsApp Web version that WhatsApp currently accepts, in order:
+ * WhatsApp-direct lookup → Baileys' GitHub constant → last known-good version on disk.
+ * Never returns the library's bundled default: WhatsApp refuses stale defaults with 405,
+ * so connecting with one starts a doomed handshake loop. Returns null when nothing is known.
+ */
+export const resolveWhatsAppVersion = async ({ fetchWa = fetchLatestWaWebVersion, fetchBaileys = fetchLatestBaileysVersion, cachePath = VERSION_CACHE_PATH } = {}) => {
+    const sources = [['whatsapp', fetchWa], ['baileys-github', fetchBaileys]];
+    for (const [source, fetcher] of sources) {
+        try {
+            const result = await withTimeout(fetcher({}), VERSION_FETCH_TIMEOUT_MS);
+            if (result?.isLatest && isValidVersion(result.version)) {
+                await writeCachedVersion(cachePath, result.version);
+                return { version: result.version, source };
+            }
+        } catch { /* try the next source */ }
+    }
+    const cached = await readCachedVersion(cachePath);
+    return cached ? { version: cached, source: 'cache' } : null;
+};
 
 /**
  * Connection Manager.
@@ -55,6 +112,7 @@ class ConnectionManager extends EventEmitter {
         this.version = null;
         this.connectedAt = null;
         this.badSessionStrikes = 0;
+        this.preHandshakeStrikes = 0;
     }
 
     get isOpen() {
@@ -77,17 +135,10 @@ class ConnectionManager extends EventEmitter {
     }
 
     async #resolveVersion() {
-        if (this.version) return this.version;
-        try {
-            const result = await Promise.race([
-                fetchLatestBaileysVersion(),
-                new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000))
-            ]);
-            this.version = result.version;
-        } catch {
-            this.version = undefined; // Baileys falls back to its bundled version
-        }
-        return this.version;
+        if (this.version) return { version: this.version, source: 'memory' };
+        const resolved = await resolveWhatsAppVersion();
+        if (resolved) this.version = resolved.version;
+        return resolved;
     }
 
     async #connect() {
@@ -99,14 +150,25 @@ class ConnectionManager extends EventEmitter {
 
         try {
             const { state, saveCreds } = await sessionManager.loadAuthState();
-            const version = await this.#resolveVersion();
+            const resolved = await this.#resolveVersion();
+            if (!resolved) {
+                // No accepted version from any source. The bundled default is refused by WhatsApp
+                // (405), so connecting now would start a doomed handshake loop. Retry quietly later.
+                log.error('No accepted WhatsApp Web version available (WhatsApp, GitHub and cache all failed). Not connecting.');
+                authentication.update({ state: 'error', error: 'Could not verify a current WhatsApp version. Check the internet connection and try again.' });
+                this.state = 'closed';
+                this.#scheduleReconnect(5 * 60 * 1000);
+                return;
+            }
+            const version = resolved.version;
+            if (resolved.source !== 'memory') log.info({ version: version.join('.'), source: resolved.source }, 'Resolved WhatsApp Web version.');
 
             if (this.authChoice && !state.creds.registered) {
                 authentication.update({ state: 'waiting_qr', method: this.authChoice.method, error: null });
             }
 
             const sock = makeWASocket({
-                ...(version ? { version } : {}),
+                version,
                 auth: {
                     creds: state.creds,
                     keys: makeCacheableSignalKeyStore(state.keys, baileysLogger)
@@ -172,6 +234,7 @@ class ConnectionManager extends EventEmitter {
                 return;
             }
             this.authHandshakeReceived = true;
+            this.preHandshakeStrikes = 0;
             this.emit('auth-handshake', { method: choice.method });
             if (choice.method === 'qr') {
                 await handleQr(qr);
@@ -192,6 +255,7 @@ class ConnectionManager extends EventEmitter {
             this.state = 'open';
             this.attempts = 0;
             this.badSessionStrikes = 0;
+            this.preHandshakeStrikes = 0;
             this.authChoice = null;
             this.connectedAt = Date.now();
             governor.noteInbound(sock.user?.id); // "Message yourself" chat
@@ -282,8 +346,20 @@ class ConnectionManager extends EventEmitter {
         }
 
         if (shouldRetryAuthHandshake({ wasAuthenticating, registered, handshakeReceived })) {
-            log.warn({ disconnectStatus, reason, attempt: this.attempts }, 'WhatsApp disconnected before the pairing handshake; retrying without clearing the session.');
-            return this.#scheduleReconnect();
+            this.preHandshakeStrikes += 1;
+            const delay = nextPreHandshakeDelay(this.preHandshakeStrikes);
+            if (delay === null) {
+                // Repeated refusal (commonly 405): WhatsApp will keep rejecting fresh registration
+                // attempts and every attempt deepens the rate limit. Stop and say so instead of
+                // hammering until the auth deadline.
+                log.error({ disconnectStatus, reason, strikes: this.preHandshakeStrikes }, 'WhatsApp repeatedly refused the pairing handshake. Stopping retries; wait before trying again.');
+                authentication.update({ state: 'error', error: 'WhatsApp is refusing new pairings right now. Wait at least an hour, then try again once.' });
+                this.state = 'closed';
+                this.authChoice = null;
+                return this.emit('auth-refused', { disconnectStatus, reason });
+            }
+            log.warn({ disconnectStatus, reason, strike: this.preHandshakeStrikes, delayMs: delay }, 'WhatsApp disconnected before the pairing handshake; retrying slowly without clearing the session.');
+            return this.#scheduleReconnect(delay);
         }
 
         if (wasAuthenticating && !registered) {
