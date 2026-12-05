@@ -102,7 +102,8 @@ test('full game: group join with mentions, passing by mention, explosions, ranki
     const finalMsg = sock.sent.filter((s) => /الترتيب النهائي/.test(s.content?.text || '')).at(-1);
     assert.equal(finalMsg.content.mentions[0], jid(winner), 'the ranking starts from the winner');
     assert.equal(finalMsg.content.mentions.at(-1), jid(firstOut), 'and ends with the first out');
-    assert.ok(economy.getAccount({ number: winner })?.wins >= 1, 'the winner is paid');
+    assert.ok(economy.getAccount({ number: winner })?.wins >= 1, 'the win is counted');
+    assert.match(text, /لا جائزة من البوت/, 'one pass among four players earns no bot prize');
 });
 
 test('the holder leaving hands a new bomb to someone else', async () => {
@@ -119,4 +120,48 @@ test('the holder leaving hands a new bomb to someone else', async () => {
     assert.equal(game.alive.length, 2);
     assert.notEqual(game.holder, holder);
     I.destroy(game);
+});
+
+test('stakes: parsed with Arabic digits, charged on join, refunded on cancel, pot paid to the top', async () => {
+    assert.equal(engine.parseStake(''), 0);
+    assert.equal(engine.parseStake('رهان ١٠٠'), 100);
+    assert.equal(engine.parseStake('5'), null);
+    assert.deepEqual(engine.potShares(301, ['a', 'b', 'c']), { a: 301 });
+    const split = engine.potShares(1000, Array.from({ length: 10 }, (_, i) => `p${i}`));
+    assert.equal(Object.values(split).reduce((a, b) => a + b, 0), 1000);
+
+    const { _internals: I } = plugin;
+    const ctx = { access: { isOwner: true } };
+    const nums = ['212600000501', '212600000502', '212600000503', '212600000504'];
+    for (const n of nums) economy.addCoins({ number: n }, 500);
+    const poor = '212600000509';
+
+    // Cancel refunds everyone.
+    let sock = fakeSock();
+    await I.execute(sock, msg(sock, '.bomb new 200', { number: nums[0], group: true }), ['new', '200'], ctx);
+    let game = I.games.get(GROUP);
+    assert.equal(game.stake, 200);
+    await I.execute(sock, msg(sock, '.bomb join', { number: nums[1], group: true }), ['join'], ctx);
+    await I.execute(sock, msg(sock, '.bomb join', { number: poor, group: true }), ['join'], ctx);
+    assert.equal(game.order.length, 2, 'a player who cannot pay stays out');
+    assert.match(allText(sock), /رصيدك/);
+    assert.equal(economy.getAccount({ number: nums[1] }).coins, 300);
+    await I.onSelect(sock, msg(sock, '', { number: nums[0], group: true }), ['cancel'], ctx);
+    assert.equal(economy.getAccount({ number: nums[0] }).coins, 500);
+    assert.equal(economy.getAccount({ number: nums[1] }).coins, 500);
+
+    // A played game pays the whole pot (plus the bot prize) to the winner of a small table.
+    sock = fakeSock();
+    await I.execute(sock, msg(sock, '.bomb new 100', { number: nums[0], group: true }), ['new', '100'], ctx);
+    game = I.games.get(GROUP);
+    for (const n of nums.slice(1)) await I.execute(sock, msg(sock, '.bomb join', { number: n, group: true }), ['join'], ctx);
+    for (const n of nums) assert.equal(economy.getAccount({ number: n }).coins, 400);
+    await I.execute(sock, msg(sock, '.bomb start', { number: nums[0], group: true }), ['start'], ctx);
+    while (I.games.has(GROUP)) await I.explode(game);
+    const winner = game.alive[0];
+    // Nobody passed, so the bot adds nothing: the winner takes the 400-coin pot only.
+    assert.equal(economy.getAccount({ number: winner }).coins, 400 + 400);
+    assert.match(allText(sock), /لا جائزة من البوت/);
+    for (const n of nums.filter((x) => x !== winner)) assert.equal(economy.getAccount({ number: n }).coins, 400);
+    assert.match(allText(sock), /مجمّع الرهانات: 400/);
 });

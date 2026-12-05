@@ -1,9 +1,9 @@
 import config from '../config/config.js';
-import { rewardWin } from '../systems/economy/economyStore.js';
+import { addCoins, getAccount, rewardWin } from '../systems/economy/economyStore.js';
 import { sendButtons } from '../systems/menus/interactiveMenu.js';
 import { resolveIdentity } from '../systems/identity/identityResolver.js';
 import {
-    LIMITS, POINTS, finalRanking, fuseSeconds, passBlock, prizePool, prizesFor, randomOf
+    LIMITS, POINTS, STAKE, finalRanking, prizeShares, fuseSeconds, parseStake, passBlock, potShares, prizePool, prizesFor, randomOf
 } from '../systems/games/bomb/engine.js';
 
 /**
@@ -87,12 +87,51 @@ const destroy = (game) => {
     games.delete(game.chat);
 };
 
+// ── Stakes ───────────────────────────────────────────────────────────────
+
+const balanceOf = (who) => getAccount(who)?.coins || 0;
+const pot = (game) => Object.values(game.paid).reduce((a, b) => a + b, 0);
+
+/** Takes the stake from a joining player. Returns false (and says why) when they cannot pay. */
+const chargeStake = async (game, who, message) => {
+    if (!game.stake) return true;
+    const balance = balanceOf(who);
+    if (balance < game.stake) {
+        await message.reply(frame([`💸 رهان هذه اللعبة ${game.stake} عملة، ورصيدك ${balance} فقط.`]));
+        return false;
+    }
+    addCoins(who, -game.stake);
+    return true;
+};
+
+const refund = (game, id) => {
+    const amount = game.paid[id] || 0;
+    if (amount) addCoins(game.who[id], amount);
+    delete game.paid[id];
+    return amount;
+};
+
+const refundAll = (game) => {
+    let total = 0;
+    for (const id of Object.keys(game.paid)) total += refund(game, id);
+    return total;
+};
+
+/** Ends a game that never finished: every stake goes back to its owner. */
+const abort = async (game, lines) => {
+    const total = refundAll(game);
+    await say(game, [...lines, total ? `💸 أُعيدت الرهانات (${total} عملة) إلى أصحابها.` : null]);
+    destroy(game);
+};
+
 // ── Lobby ────────────────────────────────────────────────────────────────
 
 const lobbyCard = (game, intro = false) => {
     const body = frame([
         intro ? 'قنبلة موقوتة تنتقل من يد إلى يد… ومن تنفجر عنده يخرج. آخر من يبقى يفوز بالجائزة الكبرى!' : null,
         intro ? '' : null,
+        game.stake ? `💰 الرهان: ${game.stake} عملة لكل لاعب — المجمّع الآن: ${pot(game)} عملة` : '🆓 لعبة بلا رهان (الجائزة على البوت)',
+        '',
         `👥 المشاركون (${game.order.length}/${LIMITS.max}):`,
         ...(game.order.length ? game.order.map((id, i) => `${i + 1}. ${tag(game, id)}`) : ['— لا أحد بعد —']),
         '',
@@ -126,6 +165,14 @@ const addPlayer = async (game, sock, message, { quiet = false } = {}) => {
     const keys = [...new Set([who.number, who.lid, ...keysOf(message)].filter(Boolean))];
     if (!keys.length) return message.reply(frame(['تعذر التعرف على رقمك. أعد المحاولة.']));
     if (findPlayer(game, { senderNumber: who.number, senderLid: who.lid })) return null;
+    if (game.joining.has(keys[0])) return null; // a double tap while the first join is still running
+    game.joining.add(keys[0]);
+    try {
+        if (!(await chargeStake(game, who, message))) return null;
+    } finally {
+        game.joining.delete(keys[0]);
+    }
+    if (game.phase !== 'lobby') { addCoins(who, game.stake); return null; }
     const id = keys[0];
     game.order.push(id);
     game.names[id] = (message.pushName || `لاعب ${game.order.length}`).slice(0, 20);
@@ -133,30 +180,34 @@ const addPlayer = async (game, sock, message, { quiet = false } = {}) => {
     game.mentionJid[id] = message.sender;
     game.points[id] = 0;
     game.passes[id] = 0;
+    if (game.stake) game.paid[id] = game.stake;
     for (const k of keys) game.byKey[k] = id;
     if (quiet) return null;
     return say(game, [
         `✋ انضم ${tag(game, id)} (${game.order.length}/${LIMITS.max}).`,
+        game.stake ? `💰 المجمّع: ${pot(game)} عملة` : null,
         `👥 ${game.order.map((p) => tag(game, p)).join(' ')}`
     ], mentionsOf(game));
 };
 
-const createGame = async (sock, message) => {
+const createGame = async (sock, message, args = []) => {
     if (!message.isGroup) return message.reply(frame(['هذه اللعبة للمجموعات فقط.']));
     if (games.has(message.chat)) return message.reply(frame([`توجد لعبة قائمة هنا. ${P}${CMD} status`]));
+    const stake = parseStake(args.join(' '));
+    if (stake === null) return message.reply(frame([`💰 الرهان من ${STAKE.min} إلى ${STAKE.max} عملة. مثال: ${P}${CMD} new 100`]));
     const game = {
-        sock, chat: message.chat, phase: 'lobby', hostKeys: keysOf(message),
+        sock, chat: message.chat, phase: 'lobby', hostKeys: keysOf(message), stake, paid: {}, joining: new Set(),
         order: [], names: {}, who: {}, mentionJid: {}, byKey: {}, points: {}, passes: {},
         alive: [], out: [], holder: null, lastFrom: null, timer: null, warnTimer: null, deadline: 0
     };
     games.set(game.chat, game);
     game.lobbyTimer = setTimeout(async () => {
         if (game.phase !== 'lobby') return;
-        await say(game, ['⏰ أُغلقت الردهة لعدم البدء خلال 10 دقائق.']);
-        destroy(game);
+        await abort(game, ['⏰ أُغلقت الردهة لعدم البدء خلال 10 دقائق.']);
     }, LOBBY_MS);
     game.lobbyTimer.unref?.();
     await addPlayer(game, sock, message, { quiet: true });
+    if (!game.order.length) { destroy(game); return null; } // the host could not cover the stake
     return lobbyCard(game, true);
 };
 
@@ -262,6 +313,14 @@ const finish = async (game) => {
     if (winner) game.points[winner] += POINTS.win;
     const ranking = finalRanking(game.alive, game.out);
     const prizes = prizesFor(ranking);
+    // Anti-farming: the bot's own prize needs a real game, at least one pass per player.
+    const totalPasses = Object.values(game.passes).reduce((a, b) => a + b, 0);
+    const earned = totalPasses >= ranking.length;
+    if (!earned) for (const p of prizes) { p.coins = 0; p.xp = 0; }
+    const stakes = pot(game);
+    const potPrizes = potShares(stakes, ranking);
+    for (const p of prizes) p.coins += potPrizes[p.id] || 0;
+    for (const [id, coins] of Object.entries(potPrizes)) if (!prizes.some((p) => p.id === id)) prizes.push({ id, coins, xp: 0 });
     const prizeOf = Object.fromEntries(prizes.map((p) => [p.id, p]));
     const lines = [
         `🏆 الفائز: ${tag(game, winner)}! نجا من كل الانفجارات.`,
@@ -269,16 +328,20 @@ const finish = async (game) => {
         '📊 الترتيب النهائي:',
         ...ranking.map((id, i) => {
             const medal = MEDALS[i] || `${i + 1}.`;
-            const prize = prizeOf[id] ? ` · 💰 ${prizeOf[id].coins} عملة + ${prizeOf[id].xp} XP` : '';
+            const prize = prizeOf[id]?.coins ? ` · 💰 ${prizeOf[id].coins} عملة + ${prizeOf[id].xp} XP` : '';
             return `${medal} ${tag(game, id)} — ${game.points[id]} نقطة (${game.passes[id]} تمريرة)${prize}`;
         }),
         '',
-        `🎁 الجائزة: ${prizePool(ranking.length).coins} عملة، تُقسم على ${['الفائز وحده', 'الأول والثاني', 'المراكز الثلاثة الأولى'][prizes.length - 1]}.`,
+        stakes ? `💰 مجمّع الرهانات: ${stakes} عملة، يُضاف إلى جائزة البوت.` : null,
+        earned
+            ? `🎁 جائزة البوت: ${prizePool(ranking.length).coins} عملة، تُقسم على ${['الفائز وحده', 'الأول والثاني', 'المراكز الثلاثة الأولى'][prizeShares(ranking.length).length - 1]}.`
+            : `🎁 لا جائزة من البوت: التمريرات (${totalPasses}) أقل من عدد اللاعبين (${ranking.length}).`,
         `🔁 لعبة جديدة؟ ${P}${CMD} new`
     ];
     for (const p of prizes) {
         try { rewardWin(game.who[p.id], { coins: p.coins, xp: p.xp, name: game.names[p.id] }); } catch { /* rewards never break the game */ }
     }
+    game.paid = {}; // the pot is paid out: nothing left to refund
     await say(game, lines, mentionsOf(game, ranking));
     destroy(game);
 };
@@ -287,16 +350,23 @@ const leave = async (game, message) => {
     const id = findPlayer(game, message);
     if (!id) return message.reply(frame(['لست مشاركاً في هذه اللعبة.']));
     if (game.phase === 'lobby') {
+        const back = refund(game, id);
         game.order = game.order.filter((p) => p !== id);
         for (const k of Object.keys(game.byKey)) if (game.byKey[k] === id) delete game.byKey[k];
-        return say(game, [`👋 غادر ${tag(game, id)} الردهة (${game.order.length}/${LIMITS.max}).`], [game.mentionJid[id]]);
+        return say(game, [
+            `👋 غادر ${tag(game, id)} الردهة (${game.order.length}/${LIMITS.max}).`,
+            back ? `💸 أُعيد إليه رهانه (${back} عملة).` : null
+        ], [game.mentionJid[id]]);
     }
     if (!game.alive.includes(id)) return message.reply(frame(['أنت خارج اللعبة بالفعل.']));
     const wasHolder = game.holder === id;
     if (wasHolder) { game.holdToken = null; clearTimers(game); }
     game.alive = game.alive.filter((p) => p !== id);
     game.out.push(id);
-    await say(game, [`🏳️ انسحب ${tag(game, id)} من اللعبة. بقي ${game.alive.length}.`], [game.mentionJid[id]]);
+    await say(game, [
+        `🏳️ انسحب ${tag(game, id)} من اللعبة. بقي ${game.alive.length}.`,
+        game.paid[id] ? '💰 رهانه يبقى في المجمّع.' : null
+    ], [game.mentionJid[id]]);
     if (game.alive.length <= 1) return finish(game);
     if (wasHolder) return giveBomb(game, randomOf(game.alive), null, 'new');
     return null;
@@ -307,19 +377,22 @@ const status = (game) => {
     const left = Math.max(0, Math.ceil((game.deadline - Date.now()) / SEC));
     return say(game, [
         `💣 القنبلة مع ${tag(game, game.holder)} — بقي ${left} ثانية.`,
+        game.stake ? `💰 المجمّع: ${pot(game)} عملة` : null,
         `🟢 في اللعبة (${game.alive.length}): ${game.alive.map((id) => tag(game, id)).join(' ')}`,
         game.out.length ? `☠️ خرجوا: ${game.out.map((id) => tag(game, id)).join(' ')}` : null
     ], mentionsOf(game));
 };
 
 const HELP = frame([
-    `${P}${CMD} new — افتح ردهة في المجموعة`,
+    `${P}${CMD} new — افتح ردهة بلا رهان`,
+    `${P}${CMD} new 100 — افتح ردهة برهان 100 عملة على كل لاعب`,
     `${P}${CMD} join — انضم`,
     `${P}${CMD} start — ابدأ (المضيف أو مشرف)`,
     `${P}${CMD} status — من يحمل القنبلة والوقت المتبقي`,
     `${P}${CMD} leave — انسحب`,
     `${P}${CMD} end — أنهِ اللعبة (المضيف أو مشرف)`,
     '',
+    `💰 الرهان من ${STAKE.min} إلى ${STAKE.max} عملة: يُخصم عند الانضمام، ويُعاد عند المغادرة قبل البدء أو الإلغاء، ويُقسم المجمّع على الفائزين.`,
     '💣 لتمرير القنبلة: اكتب أي رسالة فيها منشن لاعب مشارك، أو رد على رسالته.',
     `⏱️ الفتيل: ${fuseSeconds(13)} ثانية مع 13 لاعباً فأكثر، وينزل حتى ${fuseSeconds(2)} ثانية مع آخر لاعبَين.`
 ]);
@@ -337,12 +410,13 @@ const SUBS = {
 };
 
 const execute = async (sock, message, args, ctx = {}) => {
-    const sub = SUBS[(args[0] || '').toLowerCase()] || (args[0] ? 'help' : null);
+    const sub = SUBS[(args[0] || '').toLowerCase()] || (/[0-9٠-٩۰-۹]/.test(args[0] || '') ? 'stake' : args[0] ? 'help' : null);
     const game = games.get(message.chat);
     if (game) game.sock = sock;
     if (!sub) return game ? status(game) : createGame(sock, message);
+    if (sub === 'stake') return game ? status(game) : createGame(sock, message, args);
     if (sub === 'help') return message.reply(HELP);
-    if (sub === 'new') return createGame(sock, message);
+    if (sub === 'new') return createGame(sock, message, args.slice(1));
     if (!message.isGroup) return message.reply(frame(['هذه اللعبة للمجموعات فقط.']));
     if (!game) return message.reply(frame([`لا توجد لعبة هنا. افتح واحدة: ${P}${CMD} new`]));
     switch (sub) {
@@ -357,8 +431,7 @@ const execute = async (sock, message, args, ctx = {}) => {
         case 'end': {
             const admin = ctx.access?.isOwner || (await ctx.access?.isAdmin?.().catch(() => false));
             if (!isHost(game, message) && !admin) return message.reply(frame(['المضيف (أو مشرف) وحده ينهي اللعبة.']));
-            await say(game, ['🛑 أُوقفت اللعبة وأُبطلت القنبلة.']);
-            return destroy(game);
+            return abort(game, ['🛑 أُوقفت اللعبة وأُبطلت القنبلة.']);
         }
     }
 };
@@ -373,8 +446,7 @@ const onSelect = async (sock, message, parts, ctx = {}) => {
     if (action === 'cancel') {
         if (game.phase !== 'lobby') return null;
         if (!isHost(game, message)) return message.reply(frame(['المضيف وحده يلغي الردهة.']));
-        await say(game, ['🛑 أُلغيت الردهة.']);
-        return destroy(game);
+        return abort(game, ['🛑 أُلغيت الردهة.']);
     }
     return null;
 };
@@ -407,8 +479,8 @@ export default {
             aliases: ['قنبلة', 'القنبلة', 'bombgame', 'hotpotato'],
             category: 'games',
             description: 'القنبلة الموقوتة: مرّر القنبلة بالمنشن قبل أن تنفجر. آخر من يبقى يفوز.',
-            usage: 'new | join | start | status | leave | end',
-            examples: ['new', 'join', 'start'],
+            usage: 'new [رهان] | join | start | status | leave | end',
+            examples: ['new', 'new 100', 'join', 'start'],
             permission: 'public',
             scope: 'group',
             cooldown: 1,
@@ -418,6 +490,6 @@ export default {
     ],
     hooks: { message: onMessage },
     async onUnload() {
-        for (const game of [...games.values()]) destroy(game);
+        for (const game of [...games.values()]) { refundAll(game); destroy(game); }
     }
 };

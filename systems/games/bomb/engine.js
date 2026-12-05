@@ -42,3 +42,30 @@ export const passBlock = ({ alive, from, to, lastFrom, isPlayer }) => {
     if (alive.length > 2 && to === lastFrom) return 'back';
     return null;
 };
+
+export const STAKE = Object.freeze({ min: 10, max: 10000 });
+
+const toLatinDigits = (text) => String(text).replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+
+/** "100", "رهان ١٠٠" → 100; no number → 0 (no stake); out of range → null. */
+export const parseStake = (text) => {
+    const match = toLatinDigits(text).match(/\d+/);
+    if (!match) return 0;
+    const amount = Number(match[0]);
+    return amount >= STAKE.min && amount <= STAKE.max ? amount : null;
+};
+
+/** Splits the stake pot with the same shares as the prizes; rounding leftovers go to first place. */
+export const potShares = (pot, ranking) => {
+    if (!pot || !ranking.length) return {};
+    const shares = prizeShares(ranking.length);
+    const out = {};
+    let given = 0;
+    shares.forEach((share, i) => {
+        if (ranking[i] === undefined) return;
+        out[ranking[i]] = Math.floor(pot * share);
+        given += out[ranking[i]];
+    });
+    out[ranking[0]] += pot - given;
+    return out;
+};
