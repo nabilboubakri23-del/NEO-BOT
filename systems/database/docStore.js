@@ -34,7 +34,7 @@ class FileBackend {
     }
     async write(name, data) {
         const file = path.join(DATA_DIR, `${name}.json`);
-        const tmp = `${file}.${process.pid}.tmp`;
+        const tmp = `${file}.${process.pid}.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.tmp`;
         await writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
         await rename(tmp, file);
     }
