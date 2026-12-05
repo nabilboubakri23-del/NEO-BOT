@@ -103,6 +103,7 @@ Alternatively set `AUTH_METHOD=qr` or `AUTH_METHOD=phone` + `PAIRING_NUMBER`.
 | `.xo [bot\|end]` (ttt) | 👤 everyone | Tic-tac-toe vs a friend or the bot (plugin `tictactoe`). |
 | `.quiz [flag\|math\|word\|hint\|stop]` (flag, math, scramble) | 👤 everyone | 5-round chat quizzes, offline questions (plugin `quiz`). |
 | `.profile [user]` (level, xp) · `.leaderboard [xp\|coins\|wins]` (lb, top) | 👤 everyone | Level, XP, coins, wins · top 10. |
+| `.impostor new [خفي]` · `join <code>` · `start` · `task` · `guess` · `sabotage` · `stats [top]` · `end` (imp, امبوستر, among) | 👤 everyone (groups, 4–12 players) | 🚀 سفينة الظلال: Impostor × Among Us. Join from private chat (wa.me button), secret word in DM, clue turns, discussion, interactive votes, night kills, detective / medic / jester, task bar, word guess, three sabotages, undercover mode, lifetime stats (plugin `impostor`). |
 | `.daily` / `.weekly` / `.monthly` · `.give <user> <amount>` | 👤 everyone | Periodic coin rewards · give coins. |
 | **AI & automation** | | |
 | `.ai <question>` (ask, gpt) · `.ai reset` | 👤 everyone | OpenAI-compatible chat; needs `AI_API_KEY`. Change access with `.perm set ai premium`. |
