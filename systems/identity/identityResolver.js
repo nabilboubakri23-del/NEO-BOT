@@ -1,4 +1,5 @@
 import { jidNormalizedUser } from 'baileys';
+import { getRegisteredContactName } from '../contacts/contactStore.js';
 
 const PN_SERVER = '@s.whatsapp.net';
 const LID_SERVER = '@lid';
@@ -146,7 +147,8 @@ export const resolveIdentity = async (sock, input, extra = {}) => {
     const lidJid = lid ? asJid(lid, LID_SERVER) : null;
     const jid = pnJid || lidJid || seenJids.find((item) => item.endsWith(PN_SERVER) || item.endsWith(LID_SERVER)) || null;
     const phone = number || null;
-    const username = source.username || extra.username || contactUsername(sock, [pnJid, lidJid, ...seenJids]) || null;
+    const registeredName = await getRegisteredContactName({ number, lid });
+    const username = registeredName || source.username || extra.username || contactUsername(sock, [pnJid, lidJid, ...seenJids]) || null;
     const label = number || lid || '';
 
     return {
