@@ -37,7 +37,8 @@ export const DEFAULT_COMMAND_XP = 3;
 export const COMMAND_XP = Object.freeze({
     help: 1, menu: 1, ping: 1, rank: 0, xp: 0, rob: 0, profile: 0, leaderboard: 0,
     daily: 0, give: 0, owner: 0, perm: 0,
-    impostor: 0 // every vote and clue is a command: the game pays its own rewards at the end
+    impostor: 0, // every vote and clue is a command: the game pays its own rewards at the end
+    bomb: 0 // the game pays its own prizes at the end
 });
 
 export const EARN = Object.freeze({
