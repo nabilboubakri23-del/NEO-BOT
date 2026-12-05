@@ -2,20 +2,32 @@
  * NEO BOT message formatter. Every bot reply is built here so all
  * commands share one look. All output is plain WhatsApp text.
  *
- *   ╭━━━━━━ NEO BOT ━━━━━━╮
- *   ┃
- *   ┃ Command: .ping
- *   ┃ Status: Success
- *   ┃
- *   ╰━━━━━━━━━━━━━━━━━━━━╯
+ *   ✦ NEO BOT
+ *   ━━━━━━━━━━━━━━━━━━━━
+ *
+ *   Command: .ping
+ *   Status: Success
+ *
+ *   ━━━━━━━━━━━━━━━━━━━━
  */
 
-const TOP = (title) => `╭━━━━━━ ${title} ━━━━━━╮`;
-const BOTTOM = '╰━━━━━━━━━━━━━━━━━━━━╯';
+const RULE = '━━━━━━━━━━━━━━━━━━━━';
 
 /** Builds the standard NEO BOT box. `lines` is an array of strings ('' = spacer, null/false = skipped). */
-export const box = (title, lines = []) =>
-    [TOP(title), '┃', ...lines.filter((l) => l !== null && l !== undefined && l !== false).map((line) => (line ? `┃ ${line}` : '┃')), '┃', BOTTOM].join('\n');
+export const box = (title, lines = []) => {
+    const heading = title == null ? '' : String(title).trim();
+    const content = lines
+        .filter((line) => line !== null && line !== undefined && line !== false)
+        .map((line) => line ? String(line) : '');
+    if (!heading && !content.some(Boolean)) return '';
+
+    const output = [];
+    if (heading) output.push(`✦ *${heading}*`);
+    if (heading && content.length) output.push(RULE, '');
+    if (content.length) output.push(content.join('\n'), '', RULE);
+    else if (heading) output.push(RULE);
+    return output.join('\n');
+};
 
 /** Key/value lines: fields({ Status: 'Online', Ping: '45ms' }) → ['Status: Online', 'Ping: 45ms'] */
 export const fields = (object) =>
