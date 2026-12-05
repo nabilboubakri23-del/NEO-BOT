@@ -5,7 +5,7 @@
  * command files are added — no menu code to edit.
  */
 export const CATEGORIES = Object.freeze([
-    { key: 'ai', title: '🧠 AI CENTER', description: 'Chat AI, translator, text assistant.', section: 'MAIN SYSTEMS', aliases: ['ai_center'] },
+    { key: 'ai', title: '🧠 AI CENTER', description: 'AI chat, text assistant and image prompt generator.', section: 'MAIN SYSTEMS', aliases: ['ai_center'] },
     { key: 'tools', title: '🧰 SMART TOOLS', description: 'Calculator, QR, passwords and more.', section: 'MAIN SYSTEMS', aliases: ['smart_tools', 'tool', 'utility'] },
     { key: 'media', title: '🎞️ MEDIA LAB', description: 'Image, video and audio tools.', section: 'MAIN SYSTEMS', aliases: ['media_lab'] },
     { key: 'sticker', title: '✨ STICKER STUDIO', description: 'Create, customize and manage stickers.', section: 'MAIN SYSTEMS', aliases: ['stickers', 'sticker_tools'] },

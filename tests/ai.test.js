@@ -12,6 +12,7 @@ process.env.LOG_LEVEL = 'silent';
 const { chat } = await import('../systems/ai/aiClient.js');
 const general = (await import('../commands/ai/ai.js')).default;
 const characters = (await import('../commands/ai/aiCharacters.js')).default;
+const imagePrompt = (await import('../commands/ai/prompt.js')).default;
 const { parseCommand } = await import('../core/commandParser.js');
 const { CommandHandler } = await import('../core/commandHandler.js');
 const response = (content = 'مرحبا') => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content, reasoning: 'PRIVATE REASONING' } }] }) });
@@ -77,10 +78,11 @@ test('all character commands validate and aliases resolve through the real loade
     const registry = new CommandHandler();
     const loaded = await registry.load();
     assert.deepEqual(loaded.failures, []);
-    for (const command of [general, ...characters]) {
+    for (const command of [general, imagePrompt, ...characters]) {
         assert.deepEqual(CommandHandler.validate(command), []);
         for (const alias of [command.name, ...command.aliases]) assert.equal(registry.get(parseCommand(`.${alias} hello`, '.').name).name, command.name);
     }
+    assert.equal(imagePrompt.category, 'ai');
     assert.equal(registry.get('bot').category, 'group');
 });
 
@@ -93,6 +95,30 @@ const run = (command, c, text, extra = {}) => {
     const parsed = parseCommand(`.${command.name} ${text}`, '.');
     return command.execute({}, { ...c.message, ...extra }, parsed.args, parsed);
 };
+
+test('AI image prompt command uses the configured AI client and returns a copyable English prompt', async (t) => {
+    const original = globalThis.fetch;
+    t.after(() => { globalThis.fetch = original; });
+    const requests = [];
+    globalThis.fetch = async (_url, init) => {
+        requests.push(JSON.parse(init.body));
+        return response('```text\nA cinematic astronaut cat on the moon, detailed silver suit, Earth in the background, dramatic blue rim light, wide-angle composition.\n```');
+    };
+
+    const c = conversation('212600123461');
+    await run(imagePrompt, c, 'قطة رائدة فضاء على القمر');
+    assert.match(requests[0].messages[0].content, /exactly one polished image-generation prompt in English/i);
+    assert.equal(requests[0].messages[1].content, 'قطة رائدة فضاء على القمر');
+    assert.match(c.replies[0], /Prompt جاهز للنسخ/);
+    assert.match(c.replies[0], /```\nA cinematic astronaut cat/);
+    assert.match(c.replies[0], /\n```/);
+    assert.doesNotMatch(c.replies[0], /```text/);
+
+    const quoted = conversation('212600123462');
+    await run(imagePrompt, quoted, '', { quoted: { text: 'a samurai in a neon city' } });
+    assert.equal(requests[1].messages[1].content, 'a samurai in a neon city');
+    await assert.rejects(run(imagePrompt, conversation('212600123463'), ''), (error) => error.name === 'UsageError');
+});
 
 test('AI commands: quoted context, separate characters/users/chats and reset', async (t) => {
     const original = globalThis.fetch;
