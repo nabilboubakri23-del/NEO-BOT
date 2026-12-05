@@ -209,6 +209,20 @@ const main = async () => {
         log.error({ reason }, 'Connection stopped permanently.');
         if (reason === 'session_integrity') fatal('Session data could not be verified');
     });
+    connectionManager.on('auth-refused', ({ disconnectStatus } = {}) => {
+        if (isSubBotWorker) {
+            // Keep the real reason visible through the control API, then exit instead of
+            // idling until the 10-minute auth deadline.
+            sendWorkerMessage({
+                type: 'worker-error',
+                reason: `WhatsApp refused the pairing handshake${disconnectStatus ? ` (${disconnectStatus})` : ''}. Wait at least an hour before trying again.`
+            });
+            closeSubBotWorker('pairing-refused').catch(() => {});
+            return;
+        }
+        log.warn('Pairing refused repeatedly. Waiting for a new method selection on the setup page.');
+        authenticateAndConnect({ allowEnv: false }).catch((error) => fatal('Authentication failed', error));
+    });
 
     await authenticateAndConnect();
 };
