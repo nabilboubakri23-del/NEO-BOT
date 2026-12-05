@@ -6,6 +6,7 @@
 import { activeBattles } from './pokemonStore.js';
 import { getTypeEffectiveness } from './constants.js';
 import { getStaticData } from './pokemonStore.js';
+import { pokemonTypeName, translate } from './i18n.js';
 
 const pendingInputs = new Map();
 let messageSender = null;
@@ -193,7 +194,7 @@ export function handleBattleInput(groupId, userId, body) {
 export async function processBattleTurn(groupId, action) {
   const battle = activeBattles.get(groupId);
   if (!battle) {
-    await sendBattleMessage(groupId, '❌ Battle not found.');
+    await sendBattleMessage(groupId, translate('pokemon.battle.not_found'));
     return { ended: true, reason: 'no_battle' };
   }
 
@@ -221,14 +222,14 @@ export async function processBattleTurn(groupId, action) {
     const winner = opponent;
     const loser = currentFighter;
     deleteBattle(groupId);
-    await sendBattleMessage(groupId, `⏰ *${loser.name}* did not respond in time and forfeited.\n🏆 *${winner.name}* wins!`);
+    await sendBattleMessage(groupId, translate('pokemon.battle.timeout', { loser: loser.name, winner: winner.name }));
     return { ended: true, reason: 'timeout', winner, loser, winnerNum: opponentNum };
   }
 
   if (action.type === 'attack') {
     const moveName = action.moveName;
     if (!moveName) {
-      logs.push('❌ Please specify a move name!');
+      logs.push(translate('pokemon.battle.move.required'));
       await sendBattleMessage(groupId, formatBattleStatus(battle) + '\n' + logs.join('\n'));
       await promptNextPlayer(battle, fighterNum);
       return { ended: false };
@@ -239,22 +240,21 @@ export async function processBattleTurn(groupId, action) {
     const move = moves.find(m => m.name.toLowerCase() === moveName.toLowerCase());
 
     if (!move) {
-      logs.push(`❌ *${currentFighter.name}* doesn't know *${moveName}*!`);
-      logs.push(`Available moves: ${moves.map(m => m.name).join(', ')}`);
+      logs.push(translate('pokemon.battle.move.unknown', { pokemon: currentFighter.name, move: moveName, moves: moves.map(m => m.name).join(', ') }));
       await sendBattleMessage(groupId, formatBattleStatus(battle) + '\n' + logs.join('\n'));
       await promptNextPlayer(battle, fighterNum);
       return { ended: false };
     }
 
     if (battle.moveCooldowns[fighterNum][move.name] > 0) {
-      logs.push(`⏳ *${move.name}* is on cooldown for ${battle.moveCooldowns[fighterNum][move.name]} more turn(s)!`);
+      logs.push(translate('pokemon.battle.move.cooldown', { move: move.name, count: battle.moveCooldowns[fighterNum][move.name] }));
       await sendBattleMessage(groupId, formatBattleStatus(battle) + '\n' + logs.join('\n'));
       await promptNextPlayer(battle, fighterNum);
       return { ended: false };
     }
 
     if (battle.usedMoves[fighterNum] === move.name) {
-      logs.push(`❌ You must rotate moves! *${move.name}* was used last turn.`);
+      logs.push(translate('pokemon.battle.move.rotate', { move: move.name }));
       await sendBattleMessage(groupId, formatBattleStatus(battle) + '\n' + logs.join('\n'));
       await promptNextPlayer(battle, fighterNum);
       return { ended: false };
@@ -263,22 +263,20 @@ export async function processBattleTurn(groupId, action) {
     const dmgResult = calculateDamage(currentFighter, opponent, move, currentFighter.level, opponent.level);
 
     if (dmgResult.missed) {
-      logs.push(`💨 *${currentFighter.name}'s ${move.name} missed!*`);
+      logs.push(translate('pokemon.battle.move.missed', { pokemon: currentFighter.name, move: move.name }));
     } else if (battle.defending[opponentNum]) {
       battle.defending[opponentNum] = false;
-      logs.push(`🛡️ *${opponent.name}* blocked *${move.name}* completely!`);
+      logs.push(translate('pokemon.battle.move.blocked', { pokemon: opponent.name, move: move.name }));
     } else {
       opponent.hp = Math.max(0, opponent.hp - dmgResult.damage);
 
       let effText = '';
-      if (dmgResult.effectiveness > 1) effText = ' 💥 *It\'s super effective!*';
-      else if (dmgResult.effectiveness < 1 && dmgResult.effectiveness > 0) effText = ' 🛡️ *It\'s not very effective...*';
-      else if (dmgResult.effectiveness === 0) effText = ' 🚫 *It has no effect...*';
-
-      let critText = dmgResult.isCrit ? ' 💥 *Critical hit!*' : '';
-
-      logs.push(`⚔️ *${currentFighter.name}* used *${move.name}*!${critText}${effText}`);
-      logs.push(`💔 *${opponent.name}* took **${dmgResult.damage}** damage! (HP: ${opponent.hp}/${opponent.maxHp})`);
+      if (dmgResult.effectiveness > 1) effText = translate('pokemon.battle.effectiveness.super');
+      else if (dmgResult.effectiveness < 1 && dmgResult.effectiveness > 0) effText = translate('pokemon.battle.effectiveness.weak');
+      else if (dmgResult.effectiveness === 0) effText = translate('pokemon.battle.effectiveness.none');
+      const critText = dmgResult.isCrit ? translate('pokemon.battle.critical') : '';
+      logs.push(translate('pokemon.battle.move.used', { pokemon: currentFighter.name, move: move.name, critical: critText, effectiveness: effText }));
+      logs.push(translate('pokemon.battle.move.damage', { pokemon: opponent.name, damage: dmgResult.damage, hp: opponent.hp, maxHp: opponent.maxHp }));
     }
 
     battle.moveCooldowns[fighterNum][move.name] = 1;
@@ -286,7 +284,7 @@ export async function processBattleTurn(groupId, action) {
 
   } else if (action.type === 'defence') {
     if (battle.defenceCooldown[fighterNum] > 0) {
-      logs.push(`⏳ *Defence* is on cooldown for ${battle.defenceCooldown[fighterNum]} more turn(s)!`);
+      logs.push(translate('pokemon.battle.defence.cooldown', { count: battle.defenceCooldown[fighterNum] }));
       await sendBattleMessage(groupId, formatBattleStatus(battle) + '\n' + logs.join('\n'));
       await promptNextPlayer(battle, fighterNum);
       return { ended: false };
@@ -294,12 +292,12 @@ export async function processBattleTurn(groupId, action) {
 
     battle.defenceCooldown[fighterNum] = 2;
     battle.defending[fighterNum] = true;
-    logs.push(`🛡️ *${currentFighter.name}* braces and will block the next attack!`);
+    logs.push(translate('pokemon.battle.defence.ready', { pokemon: currentFighter.name }));
   }
 
   // Check for battle end
   if (opponent.hp <= 0) {
-    logs.push(`\n🏆 *${currentFighter.name}* wins! *${opponent.name}* fainted!`);
+    logs.push(`\n${translate('pokemon.battle.winner', { winner: currentFighter.name, loser: opponent.name })}`);
     const winner = currentFighter;
     const loser = opponent;
     deleteBattle(groupId);
@@ -346,25 +344,25 @@ function buildPromptText(battle, fighterNum) {
 
   let moveList = moves.slice(0, 4).map(m => {
     const cd = battle.moveCooldowns[fighterNum][m.name] || 0;
-    const cdText = cd > 0 ? ` (CD: ${cd})` : '';
-    const usedText = battle.usedMoves[fighterNum] === m.name ? ' ❌ (used last turn)' : '';
-    return `  ▸ *${m.name}* (${m.type}) - PWR: ${m.power} | ACC: ${m.accuracy || 100}%${cdText}${usedText}`;
+    const cdText = cd > 0 ? translate('pokemon.battle.prompt.cooldown', { count: cd }) : '';
+    const usedText = battle.usedMoves[fighterNum] === m.name ? translate('pokemon.battle.prompt.used_last_turn') : '';
+    return `  ▸ *${m.name}* (${pokemonTypeName(m.type)}) - ${translate('pokemon.battle.power')}: ${m.power} | ${translate('pokemon.battle.accuracy')}: ${m.accuracy || 100}%${cdText}${usedText}`;
   }).join('\n');
 
   let defenceText = '';
   if (battle.defenceCooldown[fighterNum] > 0) {
-    defenceText = `  ▸ *Defence* ❌ (CD: ${battle.defenceCooldown[fighterNum]})`;
+    defenceText = `  ▸ *${translate('pokemon.battle.prompt.defence')}* ❌${translate('pokemon.battle.prompt.cooldown', { count: battle.defenceCooldown[fighterNum] })}`;
   } else {
-    defenceText = `  ▸ *Defence* ✅`;
+    defenceText = `  ▸ *${translate('pokemon.battle.prompt.defence')}* ✅`;
   }
 
-  let text = `\n🎮 *${fighter.name}'s Turn!* (Lv.${fighter.level})\n`;
-  text += `📋 *Available Moves:*\n${moveList}\n\n`;
+  let text = `\n${translate('pokemon.battle.prompt.turn', { name: fighter.name, level: fighter.level })}\n`;
+  text += `${translate('pokemon.battle.prompt.moves')}\n${moveList}\n\n`;
   text += `${defenceText}\n\n`;
-  text += `💡 *Commands:*\n`;
-  text += `  ▸ \`.attack <move name>\` - Use a move\n`;
-  text += `  ▸ \`.defence\` - Block next attack (2 turn cooldown)\n`;
-  text += `⏰ _You have 60 seconds to respond._`;
+  text += `${translate('pokemon.battle.prompt.commands')}\n`;
+  text += `  ${translate('pokemon.battle.prompt.attack_help')}\n`;
+  text += `  ${translate('pokemon.battle.prompt.defence_help')}\n`;
+  text += translate('pokemon.battle.prompt.timeout');
 
   return text;
 }
@@ -382,15 +380,15 @@ export function formatBattleStatus(battle) {
     return '█'.repeat(bars) + '░'.repeat(10 - bars) + ` ${current}/${max}`;
   };
 
-  let text = `\n⚔️ *BATTLE* ⚔️\n`;
+  let text = `\n⚔️ *${translate('pokemon.battle.status.title')}* ⚔️\n`;
   text += `━━━━━━━━━━━━━━━━━━━\n`;
-  text += `🔴 *${f1.name}* (Lv.${f1.level})\n   HP: ${hpBar(f1.hp, f1.maxHp)}\n\n`;
-  text += `🔵 *${f2.name}* (Lv.${f2.level})\n   HP: ${hpBar(f2.hp, f2.maxHp)}\n`;
+  text += `🔴 *${f1.name}* (Lv.${f1.level})\n   ${translate('pokemon.battle.hp')}: ${hpBar(f1.hp, f1.maxHp)}\n\n`;
+  text += `🔵 *${f2.name}* (Lv.${f2.level})\n   ${translate('pokemon.battle.hp')}: ${hpBar(f2.hp, f2.maxHp)}\n`;
   text += `━━━━━━━━━━━━━━━━━━━\n`;
-  text += `🎯 Turn: *${battle.turn === 1 ? f1.name : f2.name}* (Round ${battle.round})\n`;
+  text += `${translate('pokemon.battle.status.turn', { name: battle.turn === 1 ? f1.name : f2.name, round: battle.round })}\n`;
 
   if (battle.isWager) {
-    text += `💎 *WAGER BATTLE* - Loser loses their Pokémon!\n`;
+    text += `${translate('pokemon.battle.status.wager')}\n`;
   }
 
   return text;

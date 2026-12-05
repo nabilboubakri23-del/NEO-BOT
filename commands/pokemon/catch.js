@@ -4,8 +4,9 @@
 
 import { personKey, senderOf } from '../../utils/targets.js';
 import { pokemonStore } from '../../systems/pokemon/pokemonStore.js';
-import { box, usage } from '../../utils/formatter.js';
+import { box } from '../../utils/formatter.js';
 import { typeEmoji, getLevelBadge, CATCH_XP } from '../../systems/pokemon/constants.js';
+import { getPokemonLocale, pokemonTypeName, translatorFor } from '../../systems/pokemon/i18n.js';
 
 export default {
   name: 'catch',
@@ -15,6 +16,8 @@ export default {
   usage: '<pokemon name> [--ball great|ultra|net|master]',
   scope: 'group',
   async execute(sock, message, args, ctx) {
+    const t = translatorFor(message);
+    const locale = getPokemonLocale(message);
     const groupId = message.chat;
     const userKey = personKey(senderOf(message));
     const catchArgs = [...args];
@@ -25,60 +28,63 @@ export default {
       catchArgs.splice(ballFlag, Math.min(2, catchArgs.length - ballFlag));
     }
     const guessedName = catchArgs.join(' ').trim();
-
-    // Allow empty name only when diaper mode may apply (store decides).
     const result = await pokemonStore.attemptCatch(groupId, userKey, guessedName || '', { ball });
 
     if (!result.success) {
       const reasonMessages = {
-        no_spawn: '❌ *No Pokémon here!*\n\n_There is no wild Pokémon to catch right now._',
-        pokelocked: `⏳ *Pokélock!* Wait **${result.remaining}s**.`,
-        catch_cooldown: `⏳ *Catch Cooldown!* Skips left: **${result.skipsLeft}**.`,
-        too_fast: `⚡ *Too Fast!* Pokélocked **${result.lockDuration}s**.`,
-        wrong_name: '❌ *Wrong name!* Check the spawn announcement.',
-        no_pokeballs: '❌ *No Poké Balls!* Buy some: `.shop buy pokeball`',
-        no_selected_ball: `❌ You need ${result.needed} ${result.ballName}(s) in your inventory.`,
-        invalid_ball: '❌ Unknown ball. Use pokeball, great, ultra, net, or master.',
-        ball_failed: `💥 *Ball broke!* ${result.pokemonName} escaped.` +
-          (result.triesLeft != null ? `\nTries left: ${result.triesLeft}` : '') +
-          `\nBalls left: ${result.remainingBalls}`,
-        summon_locked: '🔒 *Summon locked!* Only the summoner can catch this Pokémon.',
-        wand_blocked: `🪄 *Hexed!* Cannot catch for **${result.remaining}** more spawn(s).`
+        no_spawn: t('pokemon.catch.no_spawn'),
+        pokelocked: t('pokemon.catch.pokelocked', { seconds: result.remaining }),
+        catch_cooldown: t('pokemon.catch.cooldown', { count: result.skipsLeft }),
+        too_fast: t('pokemon.catch.too_fast', { seconds: result.lockDuration }),
+        wrong_name: t('pokemon.catch.wrong_name'),
+        no_pokeballs: t('pokemon.catch.no_balls', { prefix: ctx.prefix }),
+        no_selected_ball: t('pokemon.catch.selected_ball', { needed: result.needed, ball: result.ballName }),
+        invalid_ball: t('pokemon.catch.invalid_ball'),
+        ball_failed: t('pokemon.catch.ball_failed', {
+          name: result.pokemonName,
+          tries: result.triesLeft ?? '?',
+          balls: result.remainingBalls
+        }),
+        summon_locked: t('pokemon.catch.summon_locked'),
+        wand_blocked: t('pokemon.catch.wand_blocked', { count: result.remaining })
       };
-
-      const msg = reasonMessages[result.reason] || `❌ Catch failed: ${result.reason}`;
-      return message.reply(box('Catch Failed', [msg]));
+      return message.reply(box(t('pokemon.catch.failed.title'), [reasonMessages[result.reason] || t('pokemon.catch.unknown_failure')]));
     }
 
-    const p = result.pokemon;
-    const types = (p.types || []).map(t => `${typeEmoji(t)} ${t}`).join(' | ') || 'Unknown';
-    const levelBadge = getLevelBadge(p.level);
+    const pokemon = result.pokemon;
+    const types = (pokemon.types || []).map((type) => `${typeEmoji(type)} ${pokemonTypeName(type, locale)}`).join(' | ') || t('pokemon.catch.unknown_type');
     const xpGained = result.xpGained ?? CATCH_XP;
+    const shiny = pokemon.isShiny ? t('pokemon.catch.shiny') : '';
+    const crystals = result.crystalReward > 0 ? t('pokemon.catch.crystals', { amount: result.crystalReward }) : '';
+    const levelUp = result.levelUp ? t('pokemon.catch.level_up') : '';
+    const newLevel = result.newLevel != null
+      ? t('pokemon.catch.new_level', { level: result.newLevel, up: levelUp })
+      : '';
+    const catchText = t('pokemon.catch.success', {
+      summon: result.wasSummon ? ' 🕯️' : '',
+      name: pokemon.name,
+      badge: getLevelBadge(pokemon.level),
+      level: pokemon.level,
+      shiny,
+      ball: result.ballName || 'Pokéball',
+      types,
+      coins: (result.coinReward || 0).toLocaleString(),
+      crystals,
+      balls: result.remainingSelectedBalls ?? result.remainingBalls,
+      xp: xpGained,
+      newLevel,
+      totalCoins: (result.totalCoins || 0).toLocaleString(),
+      totalCrystals: (result.totalCrystals || 0).toLocaleString()
+    });
 
-    let catchText = `🎉 *CAUGHT!*${result.wasSummon ? ' 🕯️' : ''}\n\n`;
-    catchText += `✨ *${p.name}* ${levelBadge}\n`;
-    catchText += `📊 Level: *${p.level}*\n`;
-    if (p.isShiny) catchText += `✨ *SHINY!*\n`;
-    catchText += `🎯 Ball: *${result.ballName || 'Pokéball'}*\n`;
-    catchText += `🔖 Type: ${types}\n`;
-    catchText += `💰 +${(result.coinReward || 0).toLocaleString()} PokéCoins\n`;
-    if (result.crystalReward > 0) {
-      catchText += `💎 +${result.crystalReward} Radiant Crystals\n`;
-    }
-    catchText += `🎯 Balls left: ${result.remainingSelectedBalls ?? result.remainingBalls}\n`;
-    catchText += `📈 XP +${xpGained}` +
-      (result.newLevel != null ? ` (Lv.${result.newLevel}${result.levelUp ? ' ⬆️' : ''})` : '') + '\n';
-    catchText += `💰 Total: ${(result.totalCoins || 0).toLocaleString()} | 💎 ${(result.totalCrystals || 0).toLocaleString()}`;
-
-    if (p.cardImage) {
+    if (pokemon.cardImage) {
       try {
-        await sock.sendMessage(groupId, { image: { url: p.cardImage }, caption: catchText });
+        await sock.sendMessage(groupId, { image: { url: pokemon.cardImage }, caption: catchText });
         return;
       } catch (err) {
         console.warn('[Pokemon] Card image send failed:', err.message);
       }
     }
-
     await message.reply(catchText);
   }
 };

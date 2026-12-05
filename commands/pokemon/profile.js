@@ -6,6 +6,7 @@ import { personKey, senderOf } from '../../utils/targets.js';
 import { ensureAccount, getAccount, getInventory, getLevelCap } from '../../systems/economy/economyStore.js';
 import { pokemonStore } from '../../systems/pokemon/pokemonStore.js';
 import { box } from '../../utils/formatter.js';
+import { translatorFor } from '../../systems/pokemon/i18n.js';
 
 export default {
   name: 'pokeprofile',
@@ -13,6 +14,7 @@ export default {
   category: 'games',
   description: 'View your Pokémon trainer profile.',
   async execute(sock, message, args, ctx) {
+    const t = translatorFor(message);
     const who = senderOf(message);
     ensureAccount(who, message.pushName);
     const userKey = personKey(who);
@@ -21,14 +23,14 @@ export default {
     const stats = await pokemonStore.getUserStats(userKey);
     const levelCap = getLevelCap(wallet);
 
-    await message.reply(box('TRAINER PROFILE', [
+    await message.reply(box(t('pokemon.profile.title'), [
       `👤 *${message.pushName || 'Trainer'}*`,
-      `⭐ Prestige: *${wallet.prestigeLevel || 0}* · Omega: *${wallet.omegaLevel || 0}*`,
-      `📈 Level cap: *${levelCap}*`,
+      t('pokemon.profile.prestige', { prestige: wallet.prestigeLevel || 0, omega: wallet.omegaLevel || 0 }),
+      t('pokemon.profile.level_cap', { level: levelCap }),
       '',
-      `📖 Pokédex: *${stats.unique || 0}* species · *${stats.total || 0}* caught`,
-      `💰 ${(inv.pokecoins || 0).toLocaleString()} coins · 🔴 ${inv.pokeballs || 0} balls · 💎 ${inv.radiantCrystals || 0}`,
-      wallet.customTitle ? `🏷️ Title: ${wallet.titleEmoji || ''} ${wallet.customTitle}` : null
+      t('pokemon.profile.pokedex', { unique: stats.unique || 0, total: stats.total || 0 }),
+      `💰 ${(inv.pokecoins || 0).toLocaleString()} ${t('pokemon.balance.coins')} · 🔴 ${inv.pokeballs || 0} ${t('pokemon.balance.balls')} · 💎 ${inv.radiantCrystals || 0}`,
+      wallet.customTitle ? t('pokemon.profile.title_label', { title: `${wallet.titleEmoji || ''} ${wallet.customTitle}` }) : null
     ].filter(Boolean)));
   }
 };

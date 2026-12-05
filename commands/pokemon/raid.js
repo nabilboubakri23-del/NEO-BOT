@@ -14,6 +14,7 @@ import {
 } from '../../systems/economy/economyStore.js';
 import { pokemonStore, getStaticData } from '../../systems/pokemon/pokemonStore.js';
 import { box, usage } from '../../utils/formatter.js';
+import { translatorFor } from '../../systems/pokemon/i18n.js';
 
 const activeRaids = new Map();
 
@@ -59,7 +60,7 @@ function calcDamage(level) {
   return base + variance;
 }
 
-async function distributeRewards(raid) {
+async function distributeRewards(raid, t) {
   const totalDmg = raid.players.reduce((s, p) => s + (p.dmg || 0), 0) || 1;
   const results = [];
 
@@ -85,15 +86,15 @@ async function distributeRewards(raid) {
     const loot = [];
     if (Math.random() < 0.35 + share * 0.4) {
       await addInventoryItem(p.userKey, 'Level Orb', 1);
-      loot.push('Level Orb ×1');
+      loot.push(`${t('pokemon.wish.item.level_orb')} ×1`);
     }
     if (Math.random() < 0.15 + share * 0.25) {
       await addInventoryItem(p.userKey, 'Raid Pass', 1);
-      loot.push('Raid Pass ×1');
+      loot.push(`${t('pokemon.wish.item.raid_pass')} ×1`);
     }
     if (share >= 0.25 && Math.random() < 0.2) {
       await addInventoryItem(p.userKey, 'Enchanted Stardust', 1);
-      loot.push('Enchanted Stardust ×1');
+      loot.push(`${t('pokemon.wish.item.stardust')} ×1`);
     }
 
     results.push({
@@ -118,6 +119,7 @@ export default {
   usage: '[start|enter <pokemon>|status|help]',
   scope: 'group',
   async execute(sock, message, args, ctx) {
+    const t = translatorFor(message);
     const groupId = message.chat;
     const who = senderOf(message);
     ensureAccount(who, message.pushName);
@@ -126,24 +128,20 @@ export default {
     const sub = (args[0] || 'status').toLowerCase();
 
     if (sub === 'help') {
-      return message.reply(box('RAID HELP', [
-        `\`${ctx.prefix}raid start\` — start a legendary raid (admin/owner)`,
-        `\`${ctx.prefix}raid enter <pokemon>\` — join with an owned Pokémon (1 Raid Pass)`,
-        `\`${ctx.prefix}raid\` / \`status\` — boss HP & participants`,
-        '',
-        '🏆 Defeat the boss → coins, crystals, XP, and item loot by damage share.'
+      return message.reply(box(t('pokemon.raid.help.title'), [
+        t('pokemon.raid.help.start', { prefix: ctx.prefix }),
+        t('pokemon.raid.help.enter', { prefix: ctx.prefix }),
+        t('pokemon.raid.help.status', { prefix: ctx.prefix }),
+        '', t('pokemon.raid.help.reward')
       ]));
     }
 
     if (sub === 'start') {
       if (!(ctx.access?.isCreator || ctx.access?.isAdmin || ctx.access?.isOwner)) {
-        return message.reply(box('Denied', ['❌ Only admins/owners can start a raid.']));
+        return message.reply(box(t('pokemon.raid.denied.title'), [t('pokemon.raid.denied')]));
       }
       if (activeRaids.has(groupId)) {
-        return message.reply(box('Raid Active', [
-          '❌ A raid is already running here.',
-          `Use \`${ctx.prefix}raid status\``
-        ]));
+        return message.reply(box(t('pokemon.raid.active.title'), [t('pokemon.raid.active', { prefix: ctx.prefix })]));
       }
 
       // Ensure static data is available for boss names
@@ -162,14 +160,11 @@ export default {
         startedAt: Date.now()
       });
 
-      const text =
-        `🐉 *RAID BOSS APPEARED!*\n\n` +
-        `🏷️ *${boss.name}*\n` +
-        `❤️ HP: *${boss.hp.toLocaleString()}*\n` +
-        `🔖 Type: ${(boss.types || []).join(' / ') || '???'}\n\n` +
-        `Join with an owned Pokémon:\n` +
-        `\`${ctx.prefix}raid enter <pokemon>\`\n` +
-        `_Costs 1 Raid Pass per entry._`;
+      const text = t('pokemon.raid.appeared', {
+        name: boss.name, hp: boss.hp.toLocaleString(),
+        types: (boss.types || []).map((type) => t(`pokemon.type.${String(type).toLowerCase()}`)).join(' / ') || '???',
+        prefix: ctx.prefix
+      });
 
       if (boss.cardImage) {
         try {
@@ -183,27 +178,21 @@ export default {
     if (sub === 'enter') {
       const raid = activeRaids.get(groupId);
       if (!raid) {
-        return message.reply(box('No Raid', [
-          '❌ No active raid in this group.',
-          `Admins: \`${ctx.prefix}raid start\``
-        ]));
+        return message.reply(box(t('pokemon.raid.no_active.title'), [t('pokemon.raid.no_active', { prefix: ctx.prefix })]));
       }
 
       const pokeName = args.slice(1).join(' ').trim();
       if (!pokeName) {
-        return message.reply(usage(this, ctx.prefix, 'Specify your Pokémon. Example: .raid enter Charizard'));
+        return message.reply(usage(this, ctx.prefix, t('pokemon.raid.enter.usage', { prefix: ctx.prefix })));
       }
 
       if (raid.players.some((p) => p.userKey === userKey)) {
-        return message.reply(box('Already In', ['✅ You already joined this raid.']));
+        return message.reply(box(t('pokemon.raid.already.title'), [t('pokemon.raid.already')]));
       }
 
       const owned = await resolveOwnedPokemon(userKey, pokeName);
       if (!owned) {
-        return message.reply(box('Not Owned', [
-          `❌ You don't have *${pokeName}* in your Pokédex.`,
-          `Catch one first or check \`${ctx.prefix}pokemon list\``
-        ]));
+        return message.reply(box(t('pokemon.raid.not_owned.title'), [t('pokemon.raid.not_owned', { name: pokeName, prefix: ctx.prefix })]));
       }
 
       const inv = await getInventory(userKey);
@@ -211,16 +200,12 @@ export default {
         (i) => i.itemName.toLowerCase() === 'raid pass' && i.quantity > 0
       );
       if (!pass) {
-        return message.reply(box('No Pass', [
-          '❌ Need a *Raid Pass*.',
-          `Buy: \`${ctx.prefix}shop buy raid pass\``,
-          'Or claim monthly rewards.'
-        ]));
+        return message.reply(box(t('pokemon.raid.no_pass.title'), [t('pokemon.raid.no_pass', { prefix: ctx.prefix })]));
       }
 
       const removed = await removeInventoryItem(userKey, 'Raid Pass', 1);
       if (!removed) {
-        return message.reply(box('No Pass', ['❌ Failed to consume Raid Pass.']));
+        return message.reply(box(t('pokemon.raid.no_pass.title'), [t('pokemon.raid.no_pass.failed')]));
       }
 
       const dmg = calcDamage(owned.level);
@@ -234,64 +219,54 @@ export default {
       raid.hp = Math.max(0, raid.hp - dmg);
 
       if (raid.hp > 0) {
-        return message.reply(box('RAID JOIN', [
-          `🎟️ *${name}* entered with *${owned.name}* (Lv.${owned.level})`,
-          `💥 Damage: *${dmg.toLocaleString()}*`,
-          `❤️ Boss HP: *${raid.hp.toLocaleString()}/${raid.maxHp.toLocaleString()}*`,
-          `👥 Players: *${raid.players.length}*`
-        ]));
+        return message.reply(box(t('pokemon.raid.join.title'), [t('pokemon.raid.join', {
+          trainer: name, pokemon: owned.name, level: owned.level, damage: dmg.toLocaleString(),
+          hp: raid.hp.toLocaleString(), max: raid.maxHp.toLocaleString(), players: raid.players.length
+        })]));
       }
 
       // Boss defeated
-      const rewards = await distributeRewards(raid);
+      const rewards = await distributeRewards(raid, t);
       activeRaids.delete(groupId);
 
-      const lines = [
-        `🏆 *${raid.boss} DEFEATED!*`,
-        `👥 Contributors: *${rewards.length}*`,
-        ''
-      ];
+      const lines = [t('pokemon.raid.defeated', { name: raid.boss, count: rewards.length }), ''];
       rewards
         .slice()
         .sort((a, b) => b.dmg - a.dmg)
         .forEach((r, i) => {
           const lootStr = r.loot.length ? ` | ${r.loot.join(', ')}` : '';
-          lines.push(
-            `${i + 1}. *${r.name}* — ${r.pokemon}\n` +
-            `   💥 ${r.dmg.toLocaleString()} dmg · 💰 ${r.coins.toLocaleString()} · 💎 ${r.crystals} · 📈 +${r.xp} XP${lootStr}`
-          );
+          lines.push(t('pokemon.raid.reward_row', {
+            rank: i + 1, trainer: r.name, pokemon: r.pokemon, damage: r.dmg.toLocaleString(),
+            coins: r.coins.toLocaleString(), crystals: r.crystals, xp: r.xp, loot: lootStr
+          }));
         });
 
-      return message.reply(box('RAID CLEAR', lines));
+      return message.reply(box(t('pokemon.raid.clear.title'), lines));
     }
 
     // status (default)
     const raid = activeRaids.get(groupId);
     if (!raid) {
-      return message.reply(box('RAID STATUS', [
-        '📭 No active raid.',
-        `Start: \`${ctx.prefix}raid start\` (admin)`,
-        `Help: \`${ctx.prefix}raid help\``
-      ]));
+      return message.reply(box(t('pokemon.raid.status.title'), [t('pokemon.raid.status.none', { prefix: ctx.prefix })]));
     }
 
     const pct = Math.round((raid.hp / raid.maxHp) * 100);
     const lines = [
-      `🐉 Boss: *${raid.boss}*`,
-      `❤️ HP: *${raid.hp.toLocaleString()}/${raid.maxHp.toLocaleString()}* (${pct}%)`,
-      `👥 Players: *${raid.players.length}*`,
+      t('pokemon.raid.status.boss', { name: raid.boss }),
+      t('pokemon.raid.status.hp', { hp: raid.hp.toLocaleString(), max: raid.maxHp.toLocaleString(), percent: pct }),
+      t('pokemon.raid.status.players', { count: raid.players.length }),
       ''
     ];
     raid.players
       .slice()
       .sort((a, b) => b.dmg - a.dmg)
       .forEach((p, i) => {
-        lines.push(`${i + 1}. ${p.name} — ${p.pokemon} Lv.${p.level || '?'} (${p.dmg.toLocaleString()} dmg)`);
+        lines.push(t('pokemon.raid.status.row', { rank: i + 1, trainer: p.name, pokemon: p.pokemon, level: p.level || '?', damage: p.dmg.toLocaleString() }));
       });
     if (!raid.players.length) {
-      lines.push(`_Join: \`${ctx.prefix}raid enter <pokemon>\`_`);
+      lines.push(t('pokemon.raid.status.join', { prefix: ctx.prefix }));
     }
 
-    await message.reply(box('RAID STATUS', lines));
+    await message.reply(box(t('pokemon.raid.status.title'), lines));
   }
 };

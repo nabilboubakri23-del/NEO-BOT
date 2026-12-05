@@ -12,25 +12,16 @@ import {
 } from '../../systems/economy/economyStore.js';
 import { sendButtons, sendListMenu } from '../../systems/menus/interactiveMenu.js';
 import { box, usage } from '../../utils/formatter.js';
+import { getPokemonLocale, pokemonItemDescription, pokemonItemName, translate, translatorFor } from '../../systems/pokemon/i18n.js';
 
-const CATEGORY_LABELS = {
-  catching: ['🔴 كرات الصيد', 'كرات وأدوات التقاط Pokémon'],
-  training: ['📈 التدريب', 'عناصر رفع المستوى والتطوير'],
-  summoning: ['🕯️ الاستدعاء', 'استدعاء Pokémon محدد'],
-  raid: ['🎟️ الغارات', 'أدوات دخول الغارات'],
-  gacha: ['🧭 أمنيات', 'عناصر نظام الأمنيات'],
-  special: ['✨ عناصر خاصة', 'عناصر ومكافآت مميزة'],
-  pvp: ['⚔️ PvP', 'أدوات التحديات بين اللاعبين'],
-  buff: ['🧪 التعزيزات', 'تأثيرات وتعزيزات خاصة'],
-  utility: ['🛠️ أدوات مساعدة', 'أدوات وخدمات إضافية']
-};
+const CATEGORY_KEYS = ['catching', 'training', 'summoning', 'raid', 'gacha', 'special', 'pvp', 'buff', 'utility'];
 const TAX_RATE = 0.18;
 
 function categorySlug(category) {
   return String(category || 'other').trim().toLowerCase().replace(/\s+/g, '_');
 }
 
-export function buildShopCategories(market = {}, omega = {}) {
+export function buildShopCategories(market = {}, omega = {}, locale = 'ar') {
   const result = [];
   for (const [source, catalog] of [['standard', market], ['omega', omega]]) {
     const groups = new Map();
@@ -38,12 +29,18 @@ export function buildShopCategories(market = {}, omega = {}) {
       const category = item.category || 'Other';
       const slug = categorySlug(category);
       if (!groups.has(slug)) groups.set(slug, { source, category, slug, items: [] });
-      groups.get(slug).items.push({ id, ...item });
+      groups.get(slug).items.push({ id, ...item, displayName: pokemonItemName(id, locale) });
     }
     for (const group of groups.values()) {
-      const presentation = CATEGORY_LABELS[group.category.toLowerCase()] || ['📦 أخرى', 'عناصر المتجر'];
-      group.title = source === 'omega' ? `✨ Omega · ${presentation[0]}` : presentation[0];
-      group.description = `${group.items.length} عنصر · ${source === 'omega' ? 'Prestige 1+' : presentation[1]}`;
+      const categoryKey = CATEGORY_KEYS.includes(group.category.toLowerCase()) ? group.category.toLowerCase() : 'other';
+      const presentation = [
+        translate(`pokemon.shop.category.${categoryKey}`, {}, locale),
+        translate(`pokemon.shop.category.${categoryKey}_desc`, {}, locale)
+      ];
+      group.title = source === 'omega'
+        ? translate('pokemon.shop.group.omega_title', { category: presentation[0] }, locale)
+        : presentation[0];
+      group.description = `${translate('pokemon.shop.item_count', { count: group.items.length }, locale)} · ${source === 'omega' ? translate('pokemon.shop.omega_requirement', {}, locale) : presentation[1]}`;
       result.push(group);
     }
   }
@@ -51,23 +48,26 @@ export function buildShopCategories(market = {}, omega = {}) {
 }
 
 function plainCategoryList(prefix, categories, wallet) {
-  return box('🛍️ POKÉMART', [
-    `💰 رصيدك: *${(wallet.coins || 0).toLocaleString()} PokéCoins*`,
-    'اختر فئة من القائمة التفاعلية أو استخدم أمر الفئة أدناه:',
+  const t = (key, values = {}) => translate(key, values);
+  return box(t('pokemon.shop.title'), [
+    t('pokemon.shop.balance', { coins: (wallet.coins || 0).toLocaleString() }),
+    t('pokemon.shop.choose_category'),
     '',
     ...categories.map((group) => `• ${group.title} (${group.items.length}) — \`${prefix}shop category ${group.source} ${group.slug}\``),
     '',
-    'تُضاف ضريبة 18% عند الشراء. تصفح المتجر لا يخصم أي رصيد.'
+    t('pokemon.shop.footer')
   ]);
 }
 
 async function showShopHome(sock, message, ctx) {
+  const t = translatorFor(message);
+  const locale = getPokemonLocale(message);
   await ensureMarketReady();
-  const categories = buildShopCategories(getMarketCatalog(), getOmegaMarketCatalog());
+  const categories = buildShopCategories(getMarketCatalog(), getOmegaMarketCatalog(), locale);
   const wallet = getAccount(senderOf(message)) || {};
-  if (!categories.length) return message.reply(box('🛍️ POKÉMART', ['تعذر تحميل كتالوج المتجر حالياً.']));
+  if (!categories.length) return message.reply(box(t('pokemon.shop.title'), [t('pokemon.common.error')]));
   const sections = ['standard', 'omega'].map((source) => ({
-    title: source === 'omega' ? '✨ OMEGA · Prestige 1+' : '🛒 العناصر الأساسية',
+    title: translate(source === 'omega' ? 'pokemon.shop.title.omega' : 'pokemon.shop.title.standard', {}, locale),
     rows: categories.filter((group) => group.source === source).map((group) => ({
       id: `shop:category:${group.source}:${group.slug}`,
       title: group.title,
@@ -75,45 +75,53 @@ async function showShopHome(sock, message, ctx) {
     }))
   })).filter((section) => section.rows.length);
   return sendListMenu(sock, message.chat, {
-    title: '🛍️ POKÉMART',
-    body: `💰 رصيدك: ${(wallet.coins || 0).toLocaleString()} PokéCoins\nاختر الفئة لعرض العناصر والأسعار.`,
-    footer: 'التصفح مجاني · ضريبة الشراء 18%',
-    buttonText: 'اختر الفئة',
+    title: t('pokemon.shop.title'),
+    body: `${t('pokemon.shop.balance', { coins: (wallet.coins || 0).toLocaleString() })}\n${t('pokemon.shop.choose_category')}`,
+    footer: t('pokemon.shop.footer'),
+    buttonText: t('pokemon.shop.choose_category_button'),
     sections
   }, { quoted: message.raw, fallbackText: plainCategoryList(ctx.prefix, categories, wallet) });
 }
 
 async function showCategory(sock, message, ctx, source, slug) {
+  const t = translatorFor(message);
+  const locale = getPokemonLocale(message);
   await ensureMarketReady();
   const market = getMarketCatalog();
   const omega = getOmegaMarketCatalog();
-  const groups = buildShopCategories(market, omega);
+  const groups = buildShopCategories(market, omega, locale);
   const group = groups.find((entry) => entry.source === source && entry.slug === slug);
-  if (!group) return message.reply(box('فئة غير موجودة', [`استخدم \`${ctx.prefix}shop\` لعرض الفئات المتاحة.`]));
+  if (!group) return message.reply(box(t('pokemon.shop.category.missing'), [t('pokemon.shop.category.missing.body', { prefix: ctx.prefix })]));
   const wallet = getAccount(senderOf(message)) || {};
   const rows = group.items.map((item) => ({
     id: `shop:item:${source}:${slug}:${encodeURIComponent(item.id)}`,
     title: `${item.emoji || '📦'} ${item.displayName} · ${Number(item.price).toLocaleString()} 🪙`,
-    description: `${item.requiresPrestige ? `Prestige ${item.requiresPrestige}+ · ` : ''}${String(item.description || '').replace(/\s+/g, ' ').slice(0, 65)}`
+      description: `${item.requiresPrestige ? `${translate('pokemon.shop.category.prestige_level', { level: item.requiresPrestige }, locale)} · ` : ''}${String(pokemonItemDescription(item, locale) || t('pokemon.shop.item.description')).replace(/\s+/g, ' ').slice(0, 65)}`
   }));
   const fallback = box(group.title, [
-    `💰 رصيدك: ${(wallet.coins || 0).toLocaleString()} PokéCoins`,
-    'اختر منتجاً من القائمة لعرض تأكيد الشراء قبل الخصم.',
+    t('pokemon.shop.balance', { coins: (wallet.coins || 0).toLocaleString() }),
+    t('pokemon.shop.category.select_item'),
     '',
-    ...group.items.map((item) => `${item.emoji || '📦'} *${item.displayName}* — ${Number(item.price).toLocaleString()} PokéCoins + ضريبة 18%\n${item.description || ''}\nللشراء: \`${ctx.prefix}shop buy ${item.id}\``),
+    ...group.items.map((item) => t('pokemon.shop.category.item_line', {
+      item: `${item.emoji || '📦'} ${item.displayName}`, price: Number(item.price).toLocaleString(),
+      tax: t('pokemon.shop.item.tax'), description: pokemonItemDescription(item, locale) || t('pokemon.shop.item.description'),
+      command: `${ctx.prefix}shop buy ${item.id}`
+    })),
     '',
-    `العودة للفئات: \`${ctx.prefix}shop\``
+    t('pokemon.shop.category.back_line', { command: `${ctx.prefix}shop` })
   ]);
   return sendListMenu(sock, message.chat, {
     title: `🛍️ ${group.title}`,
-    body: `💰 رصيدك: ${(wallet.coins || 0).toLocaleString()} PokéCoins\nاختر عنصراً لعرض صفحة التأكيد. سعر العنصر بالعملات وتُضاف ضريبة 18%.`,
-    footer: source === 'omega' ? 'يتطلب Prestige المحدد للعنصر' : 'اختر منتجاً للمتابعة',
-    buttonText: 'عرض العناصر',
-    sections: [{ title: group.title, rows }, { title: 'التنقل', rows: [{ id: 'shop:home', title: '↩️ العودة إلى فئات المتجر', description: 'عرض جميع الفئات' }] }]
+    body: `${t('pokemon.shop.balance', { coins: (wallet.coins || 0).toLocaleString() })}\n${t('pokemon.shop.category.checkout_hint')}`,
+    footer: source === 'omega' ? t('pokemon.shop.category.prestige_hint') : t('pokemon.shop.choose_category'),
+    buttonText: t('pokemon.shop.show_items_button'),
+    sections: [{ title: group.title, rows }, { title: t('pokemon.shop.navigation'), rows: [{ id: 'shop:home', title: t('pokemon.shop.back_categories'), description: t('pokemon.shop.all_categories') }] }]
   }, { quoted: message.raw, fallbackText: fallback });
 }
 
 async function confirmItem(sock, message, ctx, source, slug, encodedId) {
+  const t = translatorFor(message);
+  const locale = getPokemonLocale(message);
   await ensureMarketReady();
   let itemId;
   try { itemId = decodeURIComponent(encodedId); } catch { itemId = ''; }
@@ -121,46 +129,47 @@ async function confirmItem(sock, message, ctx, source, slug, encodedId) {
   const omega = getOmegaMarketCatalog();
   const catalog = source === 'omega' ? omega : source === 'standard' ? market : {};
   const item = catalog[itemId];
-  const group = buildShopCategories(market, omega).find((entry) => entry.source === source && entry.slug === slug);
+  const group = buildShopCategories(market, omega, locale).find((entry) => entry.source === source && entry.slug === slug);
   if (!item || !group || !group.items.some((entry) => entry.id === itemId)) {
-    return message.reply(box('عنصر غير متاح', [`ارجع إلى \`${ctx.prefix}shop\` واختر العنصر من جديد.`]));
+    return message.reply(box(t('pokemon.shop.item.unavailable'), [t('pokemon.shop.item.unavailable.body', { prefix: ctx.prefix })]));
   }
   const wallet = getAccount(senderOf(message)) || {};
+  const displayName = pokemonItemName(itemId, locale);
   const basePrice = wallet.customTitle ? Math.floor(Number(item.price) * 0.85) : Number(item.price);
   const tax = Math.ceil(basePrice * TAX_RATE);
-  const body = box(`تأكيد شراء ${item.displayName}`, [
-    `${item.emoji || '📦'} *${item.displayName}*`, item.description || 'عنصر من متجر Pokémon.', '',
-    `السعر بعد الخصم إن وجد: *${basePrice.toLocaleString()}* PokéCoins`,
-    `الضريبة (18%): *${tax.toLocaleString()}* PokéCoins`,
-    `الإجمالي: *${(basePrice + tax).toLocaleString()}* PokéCoins`,
-    `رصيدك الحالي: *${(wallet.coins || 0).toLocaleString()}* PokéCoins`,
-    item.requiresPrestige ? `يتطلب Prestige مستوى *${item.requiresPrestige}+*.` : '',
-    '', 'لن يُخصم شيء حتى تضغط زر التأكيد.'
+  const body = box(`${t('pokemon.shop.confirm.title')}: ${displayName}`, [
+    `${item.emoji || '📦'} *${displayName}*`, pokemonItemDescription({ ...item, id: itemId }, locale) || t('pokemon.shop.item.description'), '',
+    t('pokemon.shop.confirm.price', { amount: basePrice.toLocaleString() }),
+    t('pokemon.shop.confirm.tax', { amount: tax.toLocaleString() }),
+    t('pokemon.shop.confirm.total', { amount: (basePrice + tax).toLocaleString() }),
+    t('pokemon.shop.confirm.balance', { amount: (wallet.coins || 0).toLocaleString() }),
+    item.requiresPrestige ? t('pokemon.shop.confirm.prestige', { level: item.requiresPrestige }) : '',
+    '', t('pokemon.shop.confirm.no_charge')
   ].filter(Boolean));
   const buyCommand = `${ctx.prefix}shop buy ${itemId}`;
-  const fallback = `${body}\n\nللتأكيد اكتب: \`${buyCommand}\`\nللإلغاء: \`${ctx.prefix}shop\``;
+  const fallback = `${body}\n\n${t('pokemon.shop.confirm.prompt', { command: buyCommand })}\n${t('pokemon.shop.confirm.cancel_prompt', { command: `${ctx.prefix}shop` })}`;
   return sendButtons(sock, message.chat, {
-    title: 'تأكيد الشراء', body, footer: 'راجع الإجمالي قبل التأكيد',
+    title: t('pokemon.shop.confirm.title'), body, footer: t('pokemon.shop.confirm.footer'),
     buttons: [
-      { type: 'reply', text: `✅ شراء ${item.displayName}`, id: buyCommand },
-      { type: 'reply', text: '↩️ رجوع دون شراء', id: `shop:category:${source}:${slug}` }
+      { type: 'reply', text: t('pokemon.shop.confirm.buy_button', { name: displayName }), id: buyCommand },
+      { type: 'reply', text: t('pokemon.shop.confirm.back_button'), id: `shop:category:${source}:${slug}` }
     ]
   }, { quoted: message.raw, fallbackText: fallback });
 }
 
-function resolveItemKey(itemName, catalog) {
+export function resolveItemKey(itemName, catalog, locale = 'ar') {
   const q = itemName.toLowerCase().trim();
   if (!q) return null;
 
   for (const [id, details] of Object.entries(catalog)) {
     if (id === q) return id;
-    if (details.displayName?.toLowerCase() === q) return id;
+    if (details.displayName?.toLowerCase() === q || [locale, 'ar', 'en'].some((language) => pokemonItemName(id, language).toLowerCase() === q)) return id;
     if ((details.aliases || []).some((a) => String(a).toLowerCase() === q)) return id;
   }
 
   const matches = new Set();
   for (const [id, details] of Object.entries(catalog)) {
-    const names = [id, details.displayName, ...(details.aliases || [])]
+    const names = [id, details.displayName, pokemonItemName(id, locale), pokemonItemName(id, 'ar'), pokemonItemName(id, 'en'), ...(details.aliases || [])]
       .filter(Boolean).map((value) => String(value).toLowerCase());
     if (names.some((name) => name.startsWith(q) || q.startsWith(name))) matches.add(id);
   }
@@ -174,6 +183,7 @@ export default {
   description: 'تصفح متجر Pokémon حسب الفئة، مع تأكيد تفاعلي قبل الشراء.',
   usage: '[category <standard|omega> <category>|buy <item> [qty]|help]',
   async execute(sock, message, args, ctx) {
+    const t = translatorFor(message);
     const who = senderOf(message);
     ensureAccount(who, message.pushName);
     const userKey = personKey(who);
@@ -182,31 +192,13 @@ export default {
     const sub = (args[0] || '').toLowerCase();
 
     if (sub === 'help') {
-      return message.reply(box('SHOP HELP', [
-        `\`${ctx.prefix}shop\` — افتح قائمة فئات المتجر`,
-        `\`${ctx.prefix}shop category standard catching\` — افتح فئة مباشرة`,
-        `\`${ctx.prefix}shop buy <item> [qty]\` — شراء مباشر`,
-        '',
-        'اختر فئة ثم منتجاً لمراجعة السعر والضريبة وتأكيد الشراء.',
-        'تُضاف ضريبة 18%، وتتطلب عناصر Omega مستوى Prestige المناسب.',
-        '',
-        'أمثلة شراء مباشرة:',
-        `• \`${ctx.prefix}shop buy pokeball 5\``,
-        `• \`${ctx.prefix}shop buy great ball\``,
-        `• \`${ctx.prefix}shop buy ultra ball\``,
-        `• \`${ctx.prefix}shop buy net ball\``,
-        `• \`${ctx.prefix}shop buy rare candy\``,
-        `• \`${ctx.prefix}shop buy level orb\``,
-        `• \`${ctx.prefix}shop buy raid pass 2\``,
-        '',
-        '_Tax 18% is added at checkout._'
-      ]));
+      return message.reply(box(t('pokemon.shop.help.title'), [t('pokemon.shop.help.body', { prefix: ctx.prefix })]));
     }
 
     if (sub === 'buy' || sub === 'purchase') {
       const itemQuery = args.slice(1).join(' ').trim();
       if (!itemQuery) {
-        return message.reply(usage(this, ctx.prefix, 'Specify an item. Example: .shop buy pokeball 5'));
+        return message.reply(usage(this, ctx.prefix, t('pokemon.shop.buy.usage', { prefix: ctx.prefix })));
       }
 
       let qty = 1;
@@ -220,49 +212,35 @@ export default {
 
       const catalog = { ...getMarketCatalog(), ...getOmegaMarketCatalog() };
       if (!Object.keys(catalog).length) {
-        return message.reply(box('Shop Empty', [
-          '❌ Market data failed to load.',
-          'Check that `data/pokemon_items.json` exists on the server.'
-        ]));
+        return message.reply(box(t('pokemon.shop.empty.title'), [t('pokemon.shop.empty.body')]));
       }
 
-      const itemKey = resolveItemKey(itemName, catalog);
+      const locale = getPokemonLocale(message);
+      const itemKey = resolveItemKey(itemName, catalog, locale);
       if (!itemKey) {
-        const suggestions = Object.values(catalog)
-          .map((it) => it.displayName)
+        const suggestions = Object.keys(catalog)
+          .map((id) => pokemonItemName(id, locale))
           .slice(0, 8)
           .join(', ');
-        return message.reply(box('Not Found', [
-          `❌ Item *"${itemName}"* not found.`,
-          suggestions ? `Available: ${suggestions}` : '',
-          `Browse: \`${ctx.prefix}shop\``
-        ].filter(Boolean)));
+        return message.reply(box(t('pokemon.shop.not_found.title'), [t('pokemon.shop.not_found.body', { item: itemName, suggestions: suggestions || t('pokemon.shop.no_items'), prefix: ctx.prefix })]));
       }
 
       const result = await buyItem(userKey, itemKey, qty);
       if (!result.success) {
         if (result.reason === 'insufficient_coins') {
-          return message.reply(box('Not Enough Coins', [
-            `Need *${(result.needed || 0).toLocaleString()}* coins (incl. tax).`,
-            `You have *${(result.have || 0).toLocaleString()}*.`,
-            `Try \`${ctx.prefix}daily\` for free coins.`
-          ]));
+          return message.reply(box(t('pokemon.shop.not_enough.title'), [t('pokemon.shop.not_enough.body', { needed: (result.needed || 0).toLocaleString(), have: (result.have || 0).toLocaleString(), prefix: ctx.prefix })]));
         }
         if (result.reason === 'prestige_required') {
-          return message.reply(box('Prestige Required', [
-            `❌ Omega items need Prestige *${result.need}*+.`,
-            `Yours: *${result.have}*`
-          ]));
+          return message.reply(box(t('pokemon.shop.prestige_required.title'), [t('pokemon.shop.prestige_required.body', { needed: result.need, have: result.have })]));
         }
-        return message.reply(box('Purchase Failed', [`❌ Could not buy item (${result.reason}).`]));
+        return message.reply(box(t('pokemon.shop.purchase_failed.title'), [t('pokemon.shop.purchase_failed.body')]));
       }
 
-      return message.reply(box('PURCHASE', [
-        `✅ Bought *${result.item}* ×${result.quantity}`,
-        `💰 Spent: ${(result.spent || 0).toLocaleString()} (tax ${(result.taxAmount || 0).toLocaleString()})`,
-        `💵 Balance: ${(result.newBalance || 0).toLocaleString()} coins`,
-        `View bag: \`${ctx.prefix}inventory\``
-      ]));
+      return message.reply(box(t('pokemon.shop.purchase.title'), [t('pokemon.shop.purchase.body', {
+        item: pokemonItemName(itemKey, locale), quantity: result.quantity,
+        spent: (result.spent || 0).toLocaleString(), tax: (result.taxAmount || 0).toLocaleString(),
+        balance: (result.newBalance || 0).toLocaleString(), prefix: ctx.prefix
+      })]));
     }
 
     if (sub === 'category') {
@@ -281,6 +259,6 @@ export default {
     if (parts[0] === 'item' && parts.length >= 4) {
       return confirmItem(sock, message, ctx, parts[1], parts[2], parts.slice(3).join(':'));
     }
-    return message.reply(box('متجر Pokémon', [`استخدم \`${ctx.prefix}shop\` لفتح المتجر من جديد.`]));
+    return message.reply(box(translatorFor(message)('pokemon.shop.title'), [translatorFor(message)('pokemon.shop.open_again', { prefix: ctx.prefix })]));
   }
 };

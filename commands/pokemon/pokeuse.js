@@ -20,8 +20,9 @@ import {
 import { getStaticData } from '../../systems/pokemon/pokemonStore.js';
 import { box, usage } from '../../utils/formatter.js';
 import config from '../../config/config.js';
+import { getPokemonLocale, pokemonItemName, translatorFor } from '../../systems/pokemon/i18n.js';
 
-function matchItem(argStr) {
+function matchItem(argStr, locale) {
   const lower = argStr.toLowerCase().trim();
   const catalog = { ...getMarketCatalog(), ...getOmegaMarketCatalog() };
   let best = null;
@@ -29,7 +30,7 @@ function matchItem(argStr) {
   let target = '';
 
   for (const [id, details] of Object.entries(catalog)) {
-    const candidates = [id, details.displayName, ...(details.aliases || [])].map((c) => String(c).toLowerCase());
+    const candidates = [id, details.displayName, pokemonItemName(id, locale), pokemonItemName(id, 'ar'), pokemonItemName(id, 'en'), ...(details.aliases || [])].map((c) => String(c).toLowerCase());
     for (const cand of candidates) {
       if (lower === cand && cand.length > bestLen) {
         bestLen = cand.length;
@@ -53,6 +54,7 @@ export default {
   usage: '<item> [pokemon|@user]',
   scope: 'group',
   async execute(sock, message, args, ctx) {
+    const t = translatorFor(message);
     const who = senderOf(message);
     ensureAccount(who, message.pushName);
     const userKey = personKey(who);
@@ -60,119 +62,88 @@ export default {
     const argStr = args.join(' ').trim();
 
     if (!argStr) {
-      return message.reply(box('POKEUSE', [
-        `📝 Usage: \`${ctx.prefix}pokeuse <item> [target]\``,
-        '',
-        'Examples:',
-        `• \`${ctx.prefix}pokeuse rare candy Pikachu\``,
-        `• \`${ctx.prefix}pokeuse level orb Pikachu\``,
-        `• \`${ctx.prefix}pokeuse summoning candle Mewtwo\``,
-        `• \`${ctx.prefix}pokeuse enchanted stardust Charizard\``
-      ]));
+      return message.reply(box(t('pokemon.use.title'), [t('pokemon.use.help', { prefix: ctx.prefix })]));
     }
 
-    const { item, target } = matchItem(argStr);
+    const locale = getPokemonLocale(message);
+    const { item, target } = matchItem(argStr, locale);
     if (!item) {
-      return message.reply(box('Unknown Item', [
-        '❌ Could not match that item.',
-        `See \`${ctx.prefix}shop\` and \`${ctx.prefix}inventory\``
-      ]));
+      return message.reply(box(t('pokemon.use.unknown.title'), [t('pokemon.use.unknown.body', { prefix: ctx.prefix })]));
     }
 
     const selfItems = ['literally karen', 'dirty diaper'];
     if (!target && !selfItems.includes(item.id)) {
-      if (item.guide) return message.reply(item.guide);
-      return message.reply(usage(this, ctx.prefix, `Specify a target for *${item.displayName}*.`));
+      return message.reply(usage(this, ctx.prefix, t('pokemon.use.target', { item: pokemonItemName(item.id, locale) })));
     }
 
     // —— Rare Candy ——
     if (item.id === 'rare candy') {
       const result = await applyRareCandy(userKey, target);
       if (result.success) {
-        return message.reply(box('RARE CANDY', [
-          `🍬 *${result.pokemonName}* grew stronger!`,
-          `📊 ${result.oldLevel} → *${result.newLevel}* / ${result.cap}`
-        ]));
+        return message.reply(box(t('pokemon.use.rare.title'), [t('pokemon.use.rare.success', { name: result.pokemonName, old: result.oldLevel, new: result.newLevel, cap: result.cap })]));
       }
       const msgs = {
-        no_candy: '❌ You have no Rare Candy. Buy one with `.shop buy rare candy`.',
-        no_pokemon: `❌ You do not own *${target}*.`,
-        max_level: `❌ *${target}* is already at the level cap (${result.cap}).`
+        no_candy: t('pokemon.use.rare.none', { prefix: ctx.prefix }),
+        no_pokemon: t('pokemon.use.rare.not_owned', { name: target }),
+        max_level: t('pokemon.use.rare.max', { name: target, cap: result.cap })
       };
-      return message.reply(box('RARE CANDY', [msgs[result.reason] || `❌ ${result.reason}`]));
+      return message.reply(box(t('pokemon.use.rare.title'), [msgs[result.reason] || t('pokemon.use.failed')]));
     }
 
     // —— Level Orb ——
     if (item.id === 'level orb') {
       const result = await useLevelOrb(userKey, target);
       if (result.success) {
-        return message.reply(box('LEVEL ORB', [
-          '🔮 *Success!*',
-          `🏷️ ${result.pokemonName}`,
-          `📊 ${result.oldLevel} → *${result.newLevel}* ${result.badge || ''}`,
-          `⬆️ +${result.levelsGained} levels`
-        ]));
+        return message.reply(box(t('pokemon.use.orb.title'), [t('pokemon.use.orb.success', { name: result.pokemonName, old: result.oldLevel, new: result.newLevel, badge: result.badge || '', levels: result.levelsGained })]));
       }
       const msgs = {
-        no_orbs: '❌ You have no Level Orbs. Buy with `.shop buy level orb`',
-        no_pokemon: `❌ You don't own *${target}*.`,
-        max_level: `✅ Already at max level (*${result.cap}*).`,
-        failed: `💔 Orb shattered on *${result.pokemonName}* (Lv.${result.level}). Orb consumed.`
+        no_orbs: t('pokemon.use.orb.none', { prefix: ctx.prefix }),
+        no_pokemon: t('pokemon.use.orb.not_owned', { name: target }),
+        max_level: t('pokemon.use.orb.max', { cap: result.cap }),
+        failed: t('pokemon.use.orb.failed', { name: result.pokemonName, level: result.level })
       };
-      return message.reply(box('LEVEL ORB', [msgs[result.reason] || `❌ Failed: ${result.reason}`]));
+      return message.reply(box(t('pokemon.use.orb.title'), [msgs[result.reason] || t('pokemon.use.failed')]));
     }
 
     // —— Enchanted Stardust ——
     if (item.id === 'enchanted stardust') {
       const result = await useEnchantedStardust(userKey, target);
       if (result.success) {
-        return message.reply(box('STARDUST', [
-          '✨ *Guaranteed boost!*',
-          `🏷️ ${result.pokemonName}`,
-          `📊 ${result.oldLevel} → *${result.newLevel}*`,
-          `⬆️ +${result.levelsGained} levels`
-        ]));
+        return message.reply(box(t('pokemon.use.stardust.title'), [t('pokemon.use.stardust.success', { name: result.pokemonName, old: result.oldLevel, new: result.newLevel, levels: result.levelsGained })]));
       }
       const msgs = {
-        prestige_required: '❌ Requires Prestige 1+.',
-        no_stardust: '❌ No Enchanted Stardust in inventory.',
-        no_pokemon: `❌ You don't own *${target}*.`,
-        too_close_to_cap: `❌ Within 10 of cap (Lv.${result.level}/${result.cap}).`
+        prestige_required: t('pokemon.use.stardust.prestige'),
+        no_stardust: t('pokemon.use.stardust.none'),
+        no_pokemon: t('pokemon.use.stardust.not_owned', { name: target }),
+        too_close_to_cap: t('pokemon.use.stardust.cap', { level: result.level, cap: result.cap })
       };
-      return message.reply(box('STARDUST', [msgs[result.reason] || `❌ ${result.reason}`]));
+      return message.reply(box(t('pokemon.use.stardust.title'), [msgs[result.reason] || t('pokemon.use.failed')]));
     }
 
     // —— Summoning Candle ——
     if (item.id === 'summoning candle') {
       if (getSummonedSpawn(message.chat)) {
-        return message.reply(box('Summon Active', ['❌ A summoned Pokémon is already active here.']));
+        return message.reply(box(t('pokemon.use.summon.title'), [t('pokemon.use.summon.active')]));
       }
       const cd = await checkSummonCooldown(userKey);
       if (!cd.allowed) {
-        return message.reply(box('Summon Cooldown', [
-          `⏳ Wait *${cd.hours}h ${cd.minutes}m* before summoning again.`
-        ]));
+        return message.reply(box(t('pokemon.use.summon.title'), [t('pokemon.use.summon.cooldown', { hours: cd.hours, minutes: cd.minutes })]));
       }
       if (!getStaticData(target)) {
-        return message.reply(box('Invalid', [`❌ *${target}* is not a valid Pokémon name.`]));
+        return message.reply(box(t('pokemon.use.summon.title'), [t('pokemon.use.summon.invalid', { name: target })]));
       }
       const removed = await removeInventoryItem(userKey, 'Summoning Candle', 1);
       if (!removed) {
-        return message.reply(box('No Candle', ['❌ You need a Summoning Candle.']));
+        return message.reply(box(t('pokemon.use.summon.title'), [t('pokemon.use.summon.no_candle')]));
       }
       const summon = summonPokemon(message.chat, userKey, target);
       if (!summon) {
         await addInventoryItemSafe(userKey, 'Summoning Candle', 1);
-        return message.reply(box('Failed', ['❌ Summon failed — candle refunded.']));
+        return message.reply(box(t('pokemon.use.summon.title'), [t('pokemon.use.summon.failed')]));
       }
       await recordSummonUsage(userKey);
 
-      const text =
-        `🕯️ *SUMMONING CANDLE LIT!*\n\n` +
-        `👤 Summoner: *${name}*\n` +
-        `🏷️ *${summon.name}* | Lv.${summon.level}\n` +
-        `🎯 Tries: 3 | 🔒 Only you can catch it\n\n` +
-        `Type \`${config.bot.prefix}catch ${summon.name}\` to capture!`;
+      const text = t('pokemon.use.summon.success', { trainer: name, name: summon.name, level: summon.level, prefix: ctx.prefix || config.bot.prefix });
 
       if (summon.cardImage) {
         try {
@@ -186,27 +157,22 @@ export default {
     // —— Self buffs (simplified) ——
     if (item.id === 'dirty diaper') {
       const removed = await removeInventoryItem(userKey, 'Dirty Diaper', 1);
-      if (!removed) return message.reply(box('No Item', ['❌ No Dirty Diaper.']));
+      if (!removed) return message.reply(box(t('pokemon.use.no_item_title'), [t('pokemon.use.no_item', { item: pokemonItemName(item.id, locale) })]));
       const w = ensureAccount(who);
       w.diaperModeSpawns = (w.diaperModeSpawns || 0) + 20;
-      return message.reply(box('DIAPER MODE', [
-        '💩 Activated!',
-        `Charges: *${w.diaperModeSpawns}* (name-free catch support — coming with catch upgrade)`
-      ]));
+      return message.reply(box(t('pokemon.use.diaper.title'), [t('pokemon.use.diaper.success', { count: w.diaperModeSpawns })]));
     }
 
     if (item.id === 'literally karen') {
       const removed = await removeInventoryItem(userKey, 'Literally Karen', 1);
-      if (!removed) return message.reply(box('No Item', ['❌ No Literally Karen.']));
+      if (!removed) return message.reply(box(t('pokemon.use.no_item_title'), [t('pokemon.use.no_item', { item: pokemonItemName(item.id, locale) })]));
       const w = ensureAccount(who);
       w.karenExpiry = new Date(Date.now() + 30 * 60 * 1000).toISOString();
       w.cdBypass = true;
-      return message.reply(box('KAREN MODE', [
-        '💅 Cooldown bypass for *30 minutes*!'
-      ]));
+      return message.reply(box(t('pokemon.use.karen.title'), [t('pokemon.use.karen.success')]));
     }
 
-    return message.reply(box('Unsupported', [`❌ *${item.displayName}* cannot be used this way yet.`]));
+    return message.reply(box(t('pokemon.use.unsupported_title'), [t('pokemon.use.unsupported', { item: pokemonItemName(item.id, locale) })]));
   }
 };
 

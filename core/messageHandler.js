@@ -19,6 +19,7 @@ import { getSetting } from '../systems/settings/settingsStore.js';
 import { trackMessage } from '../systems/users/userStore.js';
 import { countMessage } from '../systems/stats/statsStore.js';
 import { pokemonStore } from '../systems/pokemon/pokemonStore.js';
+import { translate } from '../systems/pokemon/i18n.js';
 import { battleManager } from '../systems/pokemon/battleManager.js';
 import { dispatchBattleControl } from '../systems/pokemon/battleInput.js';
 import events from './events.js';
@@ -196,22 +197,10 @@ const resolvePhoneNumber = async (sock, message) => {
 const announcePokemonSpawn = async (sock, groupId, spawn) => {
     if (!spawn?.name) return;
 
-    let spawnText =
-        `🌿 *A wild ${spawn.name} appeared!* 🌿\n\n` +
-        `Type \`${config.bot.prefix}catch ${spawn.name}\` to catch it!\n\n` +
-        `⏳ _Hurry! It will flee in 2 minutes!_`;
-
-    if (spawn.rarity === 'easter egg') {
-        spawnText =
-            `\n` +
-            `⠀⠀⠀ ✧･ﾟ: *✧･ﾟ:*  👑  *:･ﾟ✧*:･ﾟ✧\n` +
-            `⠀⠀⠀⠀ *MYSTERIOUS ANOMALY*\n` +
-            `⠀⠀⠀ ✧･ﾟ: *✧･ﾟ:*  💎  *:･ﾟ✧*:･ﾟ✧\n\n` +
-            `ꕥ 𝗘𝗡𝗧𝗜𝗧𝗬 »  *${spawn.name.toUpperCase()}*\n` +
-            `ꕥ 𝗥𝗔𝗥𝗜𝗧𝗬 »  🌟 EASTER EGG 🌟\n\n` +
-            `> _Type \`${config.bot.prefix}catch ${spawn.name}\` to claim this divine artifact!_\n\n` +
-            `⏳ _Hurry before it vanishes into the void!_`;
-    }
+    const values = { name: spawn.name, prefix: config.bot.prefix };
+    const spawnText = spawn.rarity === 'easter egg'
+        ? translate('pokemon.spawn.anomaly', values)
+        : translate('pokemon.spawn.standard', values);
 
     try {
         if (spawn.cardImage) {

@@ -1,5 +1,6 @@
 import { loadPokemonData } from '../../systems/pokemon/pokemonStore.js';
 import { box } from '../../utils/formatter.js';
+import { getPokemonLocale, pokemonDescription, translatorFor } from '../../systems/pokemon/i18n.js';
 
 const PAGE_SIZE = 10;
 const STAT_KEYS = ['hp', 'atk', 'def', 'spAtk', 'spDef', 'speed'];
@@ -36,10 +37,12 @@ export default {
   category: 'games',
   description: 'عرض Pokémon المتاحة مرتبة من الأضعف إلى الأقوى حسب مجموع الإحصاءات الأساسية.',
   usage: '[رقم الصفحة]',
-  async execute(sock, message, args) {
+  async execute(sock, message, args, ctx = {}) {
+    const t = translatorFor(message);
+    const prefix = ctx.prefix || '.';
     const pageArg = args[0] || '1';
     if (!/^\d+$/.test(pageArg) || Number(pageArg) < 1) {
-      return message.reply(box('ترتيب Pokémon', ['استخدم الأمر هكذا: `.pokepower [رقم الصفحة]`']));
+      return message.reply(box(t('pokemon.rank.title'), [t('pokemon.rank.page_usage', { prefix })]));
     }
 
     const catalog = await getRankedPokemonCatalog();
@@ -51,10 +54,10 @@ export default {
     const entries = catalog.slice(start, start + pageSize);
 
     const lines = [
-      `الصفحة *${page}/${totalPages}* · إجمالي المتاح: *${catalog.length}*`,
-      'الترتيب حسب BST (مجموع HP والهجوم والدفاع والسرعة والإحصاءات الخاصة).',
-      'التي لا تتوفر لها إحصاءات تظهر أولاً بعلامة (—) دون ترتيب قوة.',
-      'BST مؤشر عام للقوة الأساسية ولا يضمن نتيجة المعركة؛ الأوصاف مأخوذة من بيانات اللعبة.',
+      t('pokemon.rank.page', { page, pages: totalPages, total: catalog.length }),
+      t('pokemon.rank.stats'),
+      t('pokemon.rank.unknown_note'),
+      t('pokemon.rank.disclaimer'),
       ''
     ];
     for (let i = 0; i < entries.length; i++) {
@@ -62,14 +65,14 @@ export default {
       const rank = pokemon.baseStatTotal === null
         ? '—'
         : start + i - unrankedCount + 1;
-      const score = pokemon.baseStatTotal === null ? 'غير متاح' : pokemon.baseStatTotal;
-      const types = Array.isArray(pokemon.types) && pokemon.types.length ? ` · ${pokemon.types.join('/')}` : '';
+      const score = pokemon.baseStatTotal === null ? t('pokemon.rank.not_available') : pokemon.baseStatTotal;
+      const types = Array.isArray(pokemon.types) && pokemon.types.length ? ` · ${pokemon.types.map((type) => t(`pokemon.type.${String(type).toLowerCase()}`)).join('/')}` : '';
       lines.push(`*${rank === '—' ? rank : `${rank}.`} ${pokemon.name}* — BST: *${score}*${types}`);
-      lines.push(`_${shorten(pokemon.description)}_`);
+      lines.push(`_${shorten(pokemonDescription(pokemon.description, getPokemonLocale(message)))}_`);
       if (i < entries.length - 1) lines.push('');
     }
-    lines.push('', `للمتابعة: .pokepower ${Math.min(page + 1, totalPages)}`);
-    if (page > 1) lines.push(`للعودة: .pokepower ${page - 1}`);
-    return message.reply(box('ترتيب Pokémon: الأضعف إلى الأقوى', lines));
+    lines.push('', t('pokemon.rank.next', { prefix, page: Math.min(page + 1, totalPages) }));
+    if (page > 1) lines.push(t('pokemon.rank.previous', { prefix, page: page - 1 }));
+    return message.reply(box(t('pokemon.rank.title'), lines));
   }
 };

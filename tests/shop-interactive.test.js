@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import shop, { buildShopCategories } from '../commands/pokemon/shop.js';
+import shop, { buildShopCategories, resolveItemKey } from '../commands/pokemon/shop.js';
 import { ensureMarketReady, getMarketCatalog, getOmegaMarketCatalog } from '../systems/economy/economyStore.js';
 
 const makeMessage = () => ({
@@ -25,6 +25,12 @@ test('shop categories keep standard and Omega catalogs separate and include ever
   );
 });
 
+test('shop item lookup accepts Arabic names regardless of display locale', async () => {
+  await ensureMarketReady();
+  const catalog = { ...getMarketCatalog(), ...getOmegaMarketCatalog() };
+  assert.equal(resolveItemKey('كرة عظيمة', catalog, 'en'), 'great ball');
+});
+
 test('category selection opens item list, and selecting a product asks for confirmation before purchase', async () => {
   let sent;
   const sock = {
@@ -39,7 +45,8 @@ test('category selection opens item list, and selecting a product asks for confi
   let selection = JSON.parse(buttons.find((button) => button.name === 'single_select').buttonParamsJson);
   const products = selection.sections[0].rows;
   assert.equal(products.length, 4);
-  assert.ok(products.some((row) => row.title.includes('Great Ball')));
+  assert.ok(products.some((row) => row.title.includes('كرة عظيمة')));
+  assert.ok(products.find((row) => row.title.includes('كرة عظيمة')).description.includes('كرة إمساك أقوى'));
   assert.ok(products.every((row) => row.id.startsWith('shop:item:')));
 
   sent = null;

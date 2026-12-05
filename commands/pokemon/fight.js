@@ -9,6 +9,7 @@ import { pokemonStore } from '../../systems/pokemon/pokemonStore.js';
 import { battleManager } from '../../systems/pokemon/battleManager.js';
 import { box, usage } from '../../utils/formatter.js';
 import { getLevelBadge } from '../../systems/pokemon/constants.js';
+import { translatorFor } from '../../systems/pokemon/i18n.js';
 
 const activeChallenges = new Map();
 
@@ -21,11 +22,12 @@ export default {
   minArgs: 2,
   scope: 'group',
   async execute(sock, message, args, ctx) {
+    const t = translatorFor(message);
     const groupId = message.chat;
     const senderKey = personKey(senderOf(message));
     const senderName = message.pushName || 'Trainer';
     if (!senderKey) {
-      return message.reply(box('Trainer Identity Unavailable', ['❌ Your WhatsApp identity could not be resolved for this battle.']));
+      return message.reply(box(t('pokemon.battle.identity_unavailable.title'), [t('pokemon.battle.identity_unavailable.body')]));
     }
 
     const subcommand = args[0]?.toLowerCase();
@@ -43,42 +45,37 @@ export default {
     }
 
     if (battleManager.getBattle(groupId)) {
-      return message.reply(box('Battle in Progress', ['⚔️ _There is already an active battle in this group!_']));
+      return message.reply(box(t('pokemon.battle.in_progress.title'), [t('pokemon.battle.in_progress.body')]));
     }
 
     // Challenge: .fight @user <pokemon>
     const target = await resolveTarget(message, sock, args[0]);
     const targetKey = personKey(target);
     if (!targetKey) {
-      return message.reply(usage(ctx.command, ctx.prefix, 'Please mention a user to challenge. Usage: .fight @user <pokemon>'));
+      return message.reply(usage(ctx.command, ctx.prefix, t('pokemon.battle.usage.challenge', { prefix: ctx.prefix })));
     }
     const targetJid = message.mentions?.[0] || target.jid || `${target.number || target.lid}@${target.number ? 's.whatsapp.net' : 'lid'}`;
     const targetName = target.number || target.lid || targetJid.split('@')[0];
 
     if (samePerson(senderKey, targetKey)) {
-      return message.reply(box('Invalid Challenge', ['❌ You cannot battle yourself!']));
+      return message.reply(box(t('pokemon.battle.challenge_invalid.title'), [t('pokemon.battle.challenge_invalid.body')]));
     }
 
     const pokemonName = args.slice(1).join(' ').trim();
     if (!pokemonName) {
-      return message.reply(usage(ctx.command, ctx.prefix, 'Please specify a Pokemon to battle with. Usage: .fight @user <pokemon>'));
+      return message.reply(usage(ctx.command, ctx.prefix, t('pokemon.battle.usage.pokemon', { prefix: ctx.prefix })));
     }
 
     // Check if challenger owns the Pokemon
     const challengerPokemon = await findBestPokemon(senderKey, pokemonName);
     if (!challengerPokemon) {
-      return message.reply(box('Pokemon Not Found', [
-        `❌ You don't have a *${pokemonName}* in your collection!`,
-        'Use `.pokemon list` to see your Pokemon.'
-      ]));
+      return message.reply(box(t('pokemon.battle.pokemon_not_found.title'), [t('pokemon.battle.pokemon_not_found.body', { name: pokemonName })]));
     }
 
     // Check if target already has a pending challenge from this user
     const challengeKey = `${targetKey}:${senderKey}`;
     if (activeChallenges.has(challengeKey)) {
-      return message.reply(box('Challenge Pending', [
-        '⚔️ _You already have a pending challenge with this trainer!_'
-      ]));
+      return message.reply(box(t('pokemon.battle.challenge_pending.title'), [t('pokemon.battle.challenge_pending.body')]));
     }
 
     // Store challenge
@@ -98,15 +95,11 @@ export default {
     }, 120000);
     expiryTimer.unref?.();
 
-    return message.reply(box('BATTLE CHALLENGE', [
-      `⚔️ *${senderName}* challenges *${targetName}* to a battle!`,
-      '',
-      `🎯 *Challenger's Pokemon:* ${challengerPokemon.name} (Lv.${challengerPokemon.level}) ${getLevelBadge(challengerPokemon.level)}`,
-      '',
-      `📝 *${targetName}, use:* \`.fight accept @${senderName.split('@')[0]} <your pokemon>\` to accept!`,
-      '',
-      `⏰ _Challenge expires in 2 minutes._`
-    ]));
+    return message.reply(box(t('pokemon.battle.challenge.title'), [t('pokemon.battle.challenge.body', {
+      challenger: senderName, target: targetName, pokemon: challengerPokemon.name,
+      level: challengerPokemon.level, badge: getLevelBadge(challengerPokemon.level),
+      prefix: ctx.prefix, challengerId: senderName.split('@')[0]
+    })]));
   }
 };
 
@@ -144,39 +137,32 @@ async function handleAccept(sock, message, args, acceptorKey, acceptorName, ctx)
   const challenger = await resolveTarget(message, sock, args[0]);
   const challengerKey = personKey(challenger);
   if (!challengerKey) {
-    return message.reply(usage(ctx.command, ctx.prefix, 'Usage: .fight accept @user <your pokemon>'));
+    return message.reply(usage(ctx.command, ctx.prefix, translatorFor(message)('pokemon.battle.usage.accept', { prefix: ctx.prefix })));
   }
 
   const challengeKey = `${acceptorKey}:${challengerKey}`;
   const challenge = activeChallenges.get(challengeKey);
 
   if (!challenge) {
-    return message.reply(box('No Challenge', [
-      '❌ *No pending challenge found!*',
-      '_Make sure the challenger sent the challenge first._'
-    ]));
+    return message.reply(box(translatorFor(message)('pokemon.battle.no_challenge.title'), [translatorFor(message)('pokemon.battle.no_challenge.body')]));
   }
 
   if (challenge.targetKey !== acceptorKey) {
-    return message.reply(box('Not Your Challenge', [
-      '❌ This challenge is not for you!'
-    ]));
+    return message.reply(box(translatorFor(message)('pokemon.battle.not_your_challenge.title'), [translatorFor(message)('pokemon.battle.not_your_challenge.body')]));
   }
   if (battleManager.getBattle(message.chat)) {
-    return message.reply(box('Battle in Progress', ['⚔️ There is already an active battle in this group.']));
+    return message.reply(box(translatorFor(message)('pokemon.battle.in_progress.title'), [translatorFor(message)('pokemon.battle.in_progress.body')]));
   }
 
   const pokemonName = args.slice(1).join(' ').trim();
   if (!pokemonName) {
-    return message.reply(usage(ctx.command, ctx.prefix, 'Please specify your Pokemon. Usage: .fight accept @user <pokemon>'));
+    return message.reply(usage(ctx.command, ctx.prefix, translatorFor(message)('pokemon.battle.usage.accept_pokemon', { prefix: ctx.prefix })));
   }
 
   // Check if acceptor owns the Pokemon
   const acceptorPokemon = await findBestPokemon(acceptorKey, pokemonName);
   if (!acceptorPokemon) {
-    return message.reply(box('Pokemon Not Found', [
-      `❌ You don't have a *${pokemonName}* in your collection!`
-    ]));
+    return message.reply(box(translatorFor(message)('pokemon.battle.pokemon_not_found.title'), [translatorFor(message)('pokemon.battle.pokemon_not_found.body', { name: pokemonName })]));
   }
 
   // Create battle only after validating both trainers and their selected Pokemon.
@@ -219,12 +205,12 @@ function calculateMaxHp(pokemon) {
 async function handleForfeit(sock, message, groupId, userKey, ctx) {
   const battle = battleManager.getBattle(groupId);
   if (!battle) {
-    return message.reply(box('No Battle', ['❌ There is no active battle in this group.']));
+    return message.reply(box(translatorFor(message)('pokemon.battle.no_battle.title'), [translatorFor(message)('pokemon.battle.no_battle.body')]));
   }
 
   const fighterNum = battle.fighter1.userId === userKey ? 1 : (battle.fighter2.userId === userKey ? 2 : 0);
   if (!fighterNum) {
-    return message.reply(box('Not in Battle', ['❌ You are not part of this battle.']));
+    return message.reply(box(translatorFor(message)('pokemon.battle.not_in_battle.title'), [translatorFor(message)('pokemon.battle.not_in_battle.body')]));
   }
 
   const winnerNum = fighterNum === 1 ? 2 : 1;
@@ -233,37 +219,11 @@ async function handleForfeit(sock, message, groupId, userKey, ctx) {
 
   battleManager.deleteBattle(groupId);
 
-  return message.reply(box('Battle Forfeited', [
-    `🏳️ *${loser.name}* forfeited the battle!`,
-    `🏆 *${winner.name}* wins by default!`
-  ]));
+  const t = translatorFor(message);
+  return message.reply(box(t('pokemon.battle.forfeited.title'), [t('pokemon.battle.forfeited.body', { loser: loser.name, winner: winner.name })]));
 }
 
 function showHelp(message) {
-  return message.reply(box('KITSUNE BATTLE ARENA', [
-    'Welcome to the turn-by-turn interactive battle system!',
-    'Fight other trainers in group chats using your captured Pokémon.',
-    '',
-    '📢 *COMMANDS:*',
-    '  ▸ `.fight @user <pokemon>`',
-    '    _Challenge a trainer to a standard duel._',
-    '    _Example: `.fight @Trainer Pikachu`',
-    '',
-    '  ▸ `.fight accept @user <pokemon>`',
-    '    _Accept a standard battle challenge._',
-    '    _Example: `.fight accept @Trainer Charizard`',
-    '',
-    '  ▸ `.fight forfeit`',
-    '    _Forfeit the current battle._',
-    '',
-    '🎮 *BATTLEPLAY CONTROLS:*',
-    '  • Randomly selected player goes first.',
-    '  • Use `.attack <move name>` to launch an attack when it\'s your turn.',
-    '  • Use `.defence` to prepare a shield or block an incoming attack completely.',
-    '  • If you select defence, it goes on cooldown for 2 turns.',
-    '  • Used moves go on a 1-turn cooldown (must rotate attacks next turn)!',
-    '',
-    '━━━━━━━━━━━━━━━━━━━━━━━━━',
-    '⚠️ _Want to put your cards on the line? Use `.wager help` for high-stakes card battles!_'
-  ]));
+  const t = translatorFor(message);
+  return message.reply(box(t('pokemon.battle.help.title'), [t('pokemon.battle.help.body')]));
 }

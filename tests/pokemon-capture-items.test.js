@@ -298,5 +298,5 @@ test('Omega command reports the incremented level returned by the progression sy
     senderNumber: user, senderLid: '', senderJid: `${user}@s.whatsapp.net`,
     pushName: 'Omega Tester', reply: async (text) => { reply = String(text); }
   }, ['confirm'], { prefix: '.', command: 'omega' });
-  assert.match(reply, /Omega level: \*1\*/);
+  assert.match(reply, /مستوى Omega: \*1\*/);
 });

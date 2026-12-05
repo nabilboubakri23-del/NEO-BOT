@@ -4,6 +4,7 @@
 import { personKey, senderOf } from '../../utils/targets.js';
 import { giftPokemon } from '../../systems/pokemon/pokemonStore.js';
 import { box, usage } from '../../utils/formatter.js';
+import { translatorFor } from '../../systems/pokemon/i18n.js';
 
 export default {
   name: 'gift',
@@ -14,11 +15,12 @@ export default {
   minArgs: 2,
   scope: 'group',
   async execute(sock, message, args, ctx) {
+    const t = translatorFor(message);
     const from = senderOf(message);
     const fromKey = personKey(from);
 
     if (!message.mentions?.length) {
-      return message.reply(usage(this, ctx.prefix, 'Mention the trainer to gift.'));
+      return message.reply(usage(this, ctx.prefix, t('pokemon.gift.usage')));
     }
 
     const toJid = message.mentions[0];
@@ -26,27 +28,22 @@ export default {
     const toKey = personKey({ number: toNum.includes('-') ? '' : toNum, lid: toNum });
 
     if (fromKey && toKey && fromKey === toKey) {
-      return message.reply(box('Invalid', ['❌ You cannot gift a Pokémon to yourself.']));
+      return message.reply(box(t('pokemon.gift.invalid.title'), [t('pokemon.gift.self')]));
     }
 
     const pokemonName = args.filter((a) => !a.startsWith('@')).join(' ').trim();
     if (!pokemonName) {
-      return message.reply(usage(this, ctx.prefix, 'Specify the Pokémon name.'));
+      return message.reply(usage(this, ctx.prefix, t('pokemon.gift.name_required')));
     }
 
     const result = await giftPokemon(fromKey, toKey, pokemonName);
     if (!result.success) {
       if (result.reason === 'not_owned') {
-        return message.reply(box('Gift Failed', [`❌ You do not own a *${pokemonName}*.`]));
+        return message.reply(box(t('pokemon.gift.failed.title'), [t('pokemon.gift.not_owned', { name: pokemonName })]));
       }
-      return message.reply(box('Gift Failed', [`❌ Could not gift (${result.reason}).`]));
+      return message.reply(box(t('pokemon.gift.failed.title'), [t('pokemon.gift.failed')]));
     }
 
-    await message.reply(box('GIFT SENT', [
-      `🎁 You gifted *${result.pokemon.name}* (Lv.${result.pokemon.level})!`,
-      `_Prestige stamp:_ ${result.pokemon.inheritedPrestige || 0}`,
-      '',
-      '_The Pokémon is now in their Pokédex._'
-    ]));
+    await message.reply(box(t('pokemon.gift.success.title'), [t('pokemon.gift.success.body', { name: result.pokemon.name, level: result.pokemon.level, prestige: result.pokemon.inheritedPrestige || 0 })]));
   }
 };

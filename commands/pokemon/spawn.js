@@ -6,6 +6,7 @@ import { isOwner } from '../../systems/owners/ownerStore.js';
 import { pokemonStore } from '../../systems/pokemon/pokemonStore.js';
 import { box } from '../../utils/formatter.js';
 import config, { OWNER_NAME } from '../../config/config.js';
+import { translatorFor } from '../../systems/pokemon/i18n.js';
 
 export default {
   name: 'spawn',
@@ -17,47 +18,29 @@ export default {
   scope: 'group',
   permission: 'owner',
   async execute(sock, message, args, ctx) {
+    const t = translatorFor(message);
     if (!ctx.access.isCreator && !await isOwner(message)) {
-      return message.reply(box('ACCESS DENIED', [
-        `❌ *ACCESS DENIED* ❌`,
-        '',
-        `_Only ${OWNER_NAME} can use this command!_ 👑`
-      ]));
+      return message.reply(box(t('pokemon.spawn.denied.title'), [t('pokemon.spawn.denied.body', { owner: OWNER_NAME })]));
     }
 
     const pokemonName = args.join(' ').trim();
     const groupId = message.chat;
 
     if (pokemonStore.getActiveSpawn(groupId)) {
-      return message.reply(box('Spawn Exists', [
-        '⚠️ _There is already an active spawn in this group!_',
-        '_Catch it or wait for it to expire._'
-      ]));
+      return message.reply(box(t('pokemon.spawn.exists.title'), [t('pokemon.spawn.exists.body')]));
     }
 
     const spawn = await pokemonStore.forceSpawnPokemon(groupId, pokemonName);
     if (!spawn) {
-      return message.reply(box('Not Found', [
-        `❌ _Could not find a Pokémon named "${pokemonName}"_`
-      ]));
+      return message.reply(box(t('pokemon.spawn.not_found.title'), [t('pokemon.spawn.not_found.body', { name: pokemonName })]));
     }
 
     pokemonStore.tickCatchCooldowns(groupId);
 
-    let spawnText = `🌿 *A wild ${spawn.name} appeared by ${OWNER_NAME}'s decree!* 🌿\n\n` +
-      `Type \`${config.bot.prefix}catch ${spawn.name}\` to catch it!\n\n` +
-      `⏳ _Hurry! It will flee in 2 minutes!_`;
-
-    if (spawn.rarity === 'easter egg') {
-      spawnText = `\n` +
-        `⠀⠀⠀ ✧･ﾟ: *✧･ﾟ:*  👑  *:･ﾟ✧*:･ﾟ✧\n` +
-        `⠀⠀⠀⠀ *MYSTERIOUS ANOMALY*\n` +
-        `⠀⠀⠀ ✧･ﾟ: *✧･ﾟ:*  💎  *:･ﾟ✧*:･ﾟ✧\n\n` +
-        `ꕥ 𝗘𝗡𝗧𝗜𝗧𝗬 »  *${spawn.name.toUpperCase()}*\n` +
-        `ꕥ 𝗥𝗔𝗥𝗜𝗧𝗬 »  🌟 EASTER EGG 🌟\n\n` +
-        `> _Type \`${config.bot.prefix}catch ${spawn.name}\` to claim this divine artifact!_\n\n` +
-        `⏳ _Hurry before it vanishes into the void!_`;
-    }
+    const values = { name: spawn.name, owner: OWNER_NAME, prefix: config.bot.prefix };
+    const spawnText = spawn.rarity === 'easter egg'
+      ? t('pokemon.spawn.anomaly', values)
+      : t('pokemon.spawn.force', values);
 
     try {
       if (spawn.cardImage) {

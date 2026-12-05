@@ -5,6 +5,7 @@ import { senderOf } from '../../utils/targets.js';
 import { getInventory, ensureAccount } from '../../systems/economy/economyStore.js';
 import { box } from '../../utils/formatter.js';
 import { personKey } from '../../utils/targets.js';
+import { getPokemonLocale, pokemonItemName, translatorFor } from '../../systems/pokemon/i18n.js';
 
 export default {
   name: 'inventory',
@@ -12,27 +13,28 @@ export default {
   category: 'games',
   description: 'View your Pokémon inventory (balls, crystals, items).',
   async execute(sock, message, args, ctx) {
+    const t = translatorFor(message);
     const who = senderOf(message);
     ensureAccount(who, message.pushName);
     const inv = await getInventory(personKey(who));
 
     const lines = [
-      `🔴 *Poké Balls:* ${(inv.pokeballs || 0).toLocaleString()}`,
-      `💰 *PokéCoins:* ${(inv.pokecoins || 0).toLocaleString()}`,
-      `💎 *Radiant Crystals:* ${(inv.radiantCrystals || 0).toLocaleString()}`,
+      `🔴 *${t('pokemon.balance.balls')}:* ${(inv.pokeballs || 0).toLocaleString()}`,
+      `💰 *${t('pokemon.balance.coins')}:* ${(inv.pokecoins || 0).toLocaleString()}`,
+      `💎 *${t('pokemon.balance.crystals')}:* ${(inv.radiantCrystals || 0).toLocaleString()}`,
       ''
     ];
 
     const items = inv.items || [];
     if (!items.length) {
-      lines.push('_No special items yet._', `Buy some with \`${ctx.prefix}shop\``);
+      lines.push(t('pokemon.inventory.empty'), t('pokemon.inventory.buy', { prefix: ctx.prefix }));
     } else {
-      lines.push('📦 *Items:*');
+      lines.push(t('pokemon.inventory.items'));
       for (const it of items) {
-        lines.push(`  • ${it.itemName} ×${it.quantity}`);
+        lines.push(`  • ${pokemonItemName(it.itemName, getPokemonLocale(message))} ×${it.quantity}`);
       }
     }
 
-    await message.reply(box('INVENTORY', lines));
+    await message.reply(box(t('pokemon.inventory.title'), lines));
   }
 };

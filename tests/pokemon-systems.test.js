@@ -28,7 +28,7 @@ test('battle manager starts a prompt, filters users, applies defense, and clears
   assert.equal(battleManager.handleBattleInput(battle.groupId, 'stranger', '.defence').handled, false);
   assert.equal(battleManager.handleBattleInput(battle.groupId, currentId, '.defence').handled, true);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.ok(sent.some((text) => /block the next attack/i.test(text)));
+  assert.ok(sent.some((text) => /لصد الهجوم التالي/.test(text)));
   assert.ok(pendingInputs.has(battle.groupId));
   battleManager.deleteBattle(battle.groupId);
   assert.equal(pendingInputs.has(battle.groupId), false);
@@ -45,7 +45,7 @@ test('battle timeout is a forfeit, not a free turn', async () => {
   assert.equal(result.reason, 'timeout');
   assert.equal(result.loser.userId, active.userId);
   assert.equal(battleManager.getBattle(battle.groupId), null);
-  assert.ok(sent.some((text) => /forfeited/i.test(text)));
+  assert.ok(sent.some((text) => /انسحب/.test(text)));
 });
 
 
@@ -70,6 +70,9 @@ test('prefixed battle controls are routed before ordinary command handling', asy
 test('the routed .attack advances the battle turn through Battle Manager', async () => {
   const { dispatchBattleControl } = await import('../systems/pokemon/battleInput.js');
   const battle = battleManager.createBattle('test-routed-attack', fighter('212600000201', 'Pikachu'), fighter('212600000202', 'Eevee'));
+  // This test covers input routing and turn advancement, not damage or knockouts.
+  battle.fighter1.maxHp = battle.fighter1.hp = 1_000_000;
+  battle.fighter2.maxHp = battle.fighter2.hp = 1_000_000;
   await battleManager.startBattle(battle);
   const current = battle.turn === 1 ? battle.fighter1 : battle.fighter2;
   const move = getStaticData(current.pokemonName || current.name).attacks.find((candidate) => candidate.power > 0);

@@ -5,6 +5,7 @@
 import { personKey, senderOf } from '../../utils/targets.js';
 import { claimWeekly, ensureAccount } from '../../systems/economy/economyStore.js';
 import { box } from '../../utils/formatter.js';
+import { translatorFor } from '../../systems/pokemon/i18n.js';
 
 export default {
   name: 'pokeweekly',
@@ -12,26 +13,25 @@ export default {
   category: 'games',
   description: 'Claim your weekly Pokémon reward.',
   async execute(sock, message, args, ctx) {
+    const t = translatorFor(message);
     const who = senderOf(message);
     ensureAccount(who, message.pushName);
     const result = await claimWeekly(personKey(who));
 
     if (!result.success) {
       if (result.reason === 'cooldown') {
-        return message.reply(box('Weekly Cooldown', [
-          `⏳ Come back in *${result.days}d ${result.hours}h ${result.minutes}m*.`
-        ]));
+        return message.reply(box(t('pokemon.reward.weekly.title'), [t('pokemon.reward.cooldown', { time: `${result.days}d ${result.hours}h ${result.minutes}m` })]));
       }
-      return message.reply(box('Weekly Failed', [`❌ ${result.reason}`]));
+      return message.reply(box(t('pokemon.reward.weekly.title'), [t('pokemon.reward.failed')]));
     }
 
-    await message.reply(box('WEEKLY REWARD', [
-      `✅ Claimed!`,
-      `💰 +${result.coinsAwarded.toLocaleString()} PokéCoins`,
-      `🔴 +${result.ballsAwarded} Poké Balls`,
+    await message.reply(box(t('pokemon.reward.weekly.title'), [
+      t('pokemon.reward.claimed'),
+      `💰 +${result.coinsAwarded.toLocaleString()} ${t('pokemon.balance.coins')}`,
+      `🔴 +${result.ballsAwarded} ${t('pokemon.balance.balls')}`,
       `🔮 +${result.orbsAwarded} Level Orbs`,
       '',
-      `💵 Total: ${result.totalCoins.toLocaleString()} coins`
+      t('pokemon.reward.total', { amount: result.totalCoins.toLocaleString() })
     ]));
   }
 };

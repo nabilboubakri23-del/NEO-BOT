@@ -5,6 +5,7 @@ import { personKey, senderOf } from '../../utils/targets.js';
 import { ensureAccount, getAccount } from '../../systems/economy/economyStore.js';
 import { checkOmegaEligibility, performOmega } from '../../systems/pokemon/progression.js';
 import { box, usage } from '../../utils/formatter.js';
+import { translatorFor } from '../../systems/pokemon/i18n.js';
 
 export default {
   name: 'omega',
@@ -13,6 +14,7 @@ export default {
   description: 'Check or perform Omega prestige. Usage: .omega | .omega confirm',
   usage: '[confirm]',
   async execute(sock, message, args, ctx) {
+    const t = translatorFor(message);
     const who = senderOf(message);
     ensureAccount(who, message.pushName);
     const userKey = personKey(who);
@@ -23,36 +25,30 @@ export default {
 
     if (sub === 'confirm' || sub === 'do') {
       if (!check.eligible) {
-        return message.reply(box('Omega Locked', [
-          `❌ Not eligible: ${check.reason || 'requirements not met'}`,
-          `Need Prestige ≥ ${reqs.minPrestige}, coins ≥ ${(reqs.minCoins || 0).toLocaleString()}`
-        ]));
+        return message.reply(box(t('pokemon.progress.omega_locked.title'), [t('pokemon.progress.omega_locked.body', { reason: t('pokemon.progress.requirements_not_met'), prestige: reqs.minPrestige ?? '?', coins: (reqs.minCoins || 0).toLocaleString() })]));
       }
       const result = await performOmega(userKey);
       if (!result.success) {
-        return message.reply(box('Omega Failed', [`❌ ${result.reason}`]));
+        return message.reply(box(t('pokemon.progress.omega_failed.title'), [t('pokemon.progress.generic_failed')]));
       }
-      return message.reply(box('OMEGA!', [
-        `🌌 Omega level: *${result.newOmega}*`,
-        `_Your legend continues..._`
-      ]));
+      return message.reply(box(t('pokemon.progress.omega_success.title'), [t('pokemon.progress.omega_success.body', { level: result.newOmega })]));
     }
 
     const wallet = getAccount(who) || {};
     const lines = [
-      `🌌 *Current Omega:* ${wallet.omegaLevel || 0}`,
-      `⭐ Prestige: ${wallet.prestigeLevel || 0}`,
+      t('pokemon.progress.omega_current', { level: wallet.omegaLevel || 0 }),
+      t('pokemon.progress.prestige', { level: wallet.prestigeLevel || 0 }),
       '',
-      '*Requirements:*',
-      `• Prestige ≥ ${reqs.minPrestige ?? '?'}`,
-      `• Coins ≥ ${(reqs.minCoins || 0).toLocaleString()}`,
-      `• Leveled Pokémon ≥ ${reqs.minLeveledPokemon ?? '?'}`,
-      `• Total Pokémon ≥ ${reqs.minTotalPokemon ?? '?'}`,
+      t('pokemon.progress.requirements'),
+      t('pokemon.progress.prestige_required', { level: reqs.minPrestige ?? '?' }),
+      t('pokemon.progress.coins', { amount: (reqs.minCoins || 0).toLocaleString() }),
+      t('pokemon.progress.omega_leveled', { count: reqs.minLeveledPokemon ?? '?' }),
+      t('pokemon.progress.omega_total', { count: reqs.minTotalPokemon ?? '?' }),
       '',
       check.eligible
-        ? `✅ Eligible! Run \`${ctx.prefix}omega confirm\``
-        : `❌ Not yet: ${check.reason || 'keep training'}`
+        ? t('pokemon.progress.eligible', { command: `${ctx.prefix}omega confirm` })
+        : t('pokemon.progress.not_yet', { reason: t('pokemon.progress.requirements_not_met') })
     ];
-    await message.reply(box('OMEGA STATUS', lines));
+    await message.reply(box(t('pokemon.progress.omega_status.title'), lines));
   }
 };

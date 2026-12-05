@@ -12,6 +12,7 @@ import docStore from '../../systems/database/docStore.js';
 import { COLLECTION_NAME } from '../../systems/pokemon/constants.js';
 import { getPokemonByDexId, ensurePokemonData } from '../../systems/pokemon/pokemonStore.js';
 import { box } from '../../utils/formatter.js';
+import { translatorFor } from '../../systems/pokemon/i18n.js';
 
 const COST_PER_WISH = 160;
 const PITY_HARD = 90;
@@ -58,6 +59,7 @@ export default {
   description: 'Wish on the Radiant Banner. Usage: .wish [1-10] | .wish info',
   usage: '[1-10]|info',
   async execute(sock, message, args, ctx) {
+    const t = translatorFor(message);
     try {
       await ensurePokemonData();
     } catch (_) {}
@@ -71,16 +73,16 @@ export default {
     const sub = (args[0] || '1').toLowerCase();
     if (sub === 'info' || sub === 'help') {
       const featured = resolveDex(banner.featured5Star);
-      return message.reply(box('RADIANT BANNER', [
+      return message.reply(box(t('pokemon.wish.title'), [
         `🌠 *${banner.name}*`,
-        `⭐⭐⭐⭐⭐ Featured: *${featured.name}*`,
-        `💎 Cost: *${COST_PER_WISH}* crystals / wish`,
-        `🎯 Soft pity 74 · Hard pity ${PITY_HARD}`,
+        t('pokemon.wish.featured', { name: featured.name }),
+        t('pokemon.wish.cost', { cost: COST_PER_WISH }),
+        t('pokemon.wish.pity', { limit: PITY_HARD }),
         '',
-        `Your crystals: *${wallet.radiantCrystals || 0}*`,
-        `Pity: *${wallet.wishPity || 0}*`,
+        t('pokemon.wish.crystals', { count: wallet.radiantCrystals || 0 }),
+        t('pokemon.wish.pity_now', { count: wallet.wishPity || 0 }),
         '',
-        `\`${ctx.prefix}wish 10\` for a 10-pull`
+        t('pokemon.wish.ten', { prefix: ctx.prefix })
       ]));
     }
 
@@ -91,14 +93,12 @@ export default {
     const cost = COST_PER_WISH * count;
     const crystals = wallet.radiantCrystals || 0;
     if (crystals < cost) {
-      return message.reply(box('Not Enough Crystals', [
-        `Need *${cost}*, have *${crystals}*.`
-      ]));
+      return message.reply(box(t('pokemon.wish.not_enough.title'), [t('pokemon.wish.not_enough.body', { needed: cost, have: crystals })]));
     }
 
     const ded = await deductRadiantCrystals(userKey, cost);
     if (typeof ded === 'object' && ded.success === false) {
-      return message.reply(box('Wish Failed', ['❌ Could not deduct crystals.']));
+      return message.reply(box(t('pokemon.wish.failed.title'), [t('pokemon.wish.failed')]));
     }
 
     let pity = wallet.wishPity || 0;
@@ -147,7 +147,9 @@ export default {
           }
         }
         await addInventoryItem(userKey, itemName, 1);
-        results.push({ rarity: 3, text: `⭐⭐⭐ ${itemName} ×1` });
+        const itemKey = ({ 'Level Orb': 'level_orb', 'Raid Pass': 'raid_pass', 'Enchanted Stardust': 'stardust', 'Dirty Diaper': 'diaper' })[itemName];
+        const displayItem = itemKey ? t(`pokemon.wish.item.${itemKey}`) : itemName;
+        results.push({ rarity: 3, text: `⭐⭐⭐ ${displayItem} ×1` });
       }
     }
 
@@ -155,9 +157,9 @@ export default {
     docStore.touch('economy');
     docStore.touch(COLLECTION_NAME);
 
-    await message.reply(box('WISH RESULTS', [
-      `🌠 *${count} Wish${count > 1 ? 'es' : ''}* (−${cost} 💎)`,
-      `Pity now: *${pity}*`,
+    await message.reply(box(t('pokemon.wish.results.title'), [
+      t('pokemon.wish.pull', { count, cost }),
+      t('pokemon.wish.pity_result', { count: pity }),
       '',
       ...results.map((r, i) => `${i + 1}. ${r.text}`)
     ]));
