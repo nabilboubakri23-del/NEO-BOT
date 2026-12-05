@@ -11,7 +11,7 @@ process.env.LOG_LEVEL = 'silent';
 
 const { fakeSock } = await import('./helpers.js');
 const meta = (await import('../commands/ai/meta.js')).default;
-const { parseRichAnswer, buildMetaReply, needsDeepThought } = await import('../commands/ai/meta.js');
+const { parseRichAnswer, buildMetaReply, needsDeepThought, clearSuggestions } = await import('../commands/ai/meta.js');
 const { parseCommand } = await import('../core/commandParser.js');
 const { CommandHandler } = await import('../core/commandHandler.js');
 
@@ -119,4 +119,54 @@ test('.meta keeps per-person history and reset forgets it', async (t) => {
     await run(meta, c, 'reset', sock);
     await run(meta, c, 'after reset', sock);
     assert.equal(requests.at(-1).messages.length, 2);
+});
+
+test('a tapped suggestion runs .meta with that question and consumes the message', async (t) => {
+    const original = globalThis.fetch;
+    t.after(() => { globalThis.fetch = original; clearSuggestions(); });
+    const { default: events } = await import('../core/events.js');
+    const requests = [];
+    globalThis.fetch = async (_url, init) => { requests.push(JSON.parse(init.body)); return response(requests.length === 1 ? '{"text":"answer","suggestions":["Tell me more","Explain recursion"]}' : '{"text":"second","suggestions":["Something new"]}'); };
+    const sock = fakeSock();
+    const c = conversation('212600123475');
+    await run(meta, c, 'hello', sock);
+    assert.equal(requests.length, 1);
+    // Tapping the pill sends its text as a plain message: it becomes a .meta run.
+    const tap = { ...c.message, id: 'tap-1', text: 'Tell me more', fromMe: false };
+    assert.equal(await events.barrier('message', { sock, message: tap }), false);
+    for (let i = 0; i < 50 && sock.sent.filter((m) => m.relay).length < 2; i++) await new Promise((r) => setImmediate(r));
+    assert.equal(requests.length, 2);
+    assert.equal(requests.at(-1).messages.at(-1).content, 'Tell me more');
+    const relayed = sock.sent.filter((m) => m.relay);
+    assert.equal(relayed.length, 2);
+    // Consumed: the same text again is just a plain message.
+    assert.equal(await events.barrier('message', { sock, message: { ...tap, id: 'tap-2' } }), true);
+});
+
+test('plain text, commands and unknown suggestions pass through untouched', async (t) => {
+    const original = globalThis.fetch;
+    t.after(() => { globalThis.fetch = original; clearSuggestions(); });
+    const { default: events } = await import('../core/events.js');
+    globalThis.fetch = async (_url, init) => response('{"text":"answer","suggestions":["More details"]}');
+    const sock = fakeSock();
+    const c = conversation('212600123476');
+    await run(meta, c, 'hello', sock);
+    assert.equal(await events.barrier('message', { sock, message: { ...c.message, id: 'x1', text: 'something else' } }), true);
+    assert.equal(await events.barrier('message', { sock, message: { ...c.message, id: 'x2', text: '.ping' } }), true);
+    assert.equal(await events.barrier('message', { sock, message: { ...c.message, id: 'x3', text: 'More details', selectionId: 'meta:1' } }), true);
+    // Matching is whitespace- and case-insensitive.
+    assert.equal(await events.barrier('message', { sock, message: { ...c.message, id: 'x4', text: '  more   details ' } }), false);
+});
+
+test('suggestions are not stored when the rich message fails to send', async (t) => {
+    const original = globalThis.fetch;
+    t.after(() => { globalThis.fetch = original; clearSuggestions(); });
+    const { default: events } = await import('../core/events.js');
+    globalThis.fetch = async () => response('{"text":"answer","suggestions":["More"]}');
+    const sock = fakeSock();
+    sock.relayMessage = async () => { throw new Error('rejected'); };
+    const c = conversation('212600123477');
+    await run(meta, c, 'hello', sock);
+    assert.equal(c.replies.length, 1); // plain fallback replied
+    assert.equal(await events.barrier('message', { sock, message: { ...c.message, id: 'y1', text: 'More' } }), true);
 });
