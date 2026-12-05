@@ -958,9 +958,10 @@ async function buyPokemonLocked(buyerKey, sellerKey, pokemonName) {
   }
 }
 
-export async function getTrainerLeaderboard() {
+export async function getTrainerLeaderboard({ limit = 10, userKeys = null } = {}) {
   await loadPokemonData();
   const collection = await getCollectionDoc();
+  const allowedKeys = userKeys == null ? null : new Set([...userKeys].map(String));
   let FATHER = [];
   try {
     const cfg = await import('../../config/config.js');
@@ -977,6 +978,7 @@ export async function getTrainerLeaderboard() {
   const userStats = {};
   for (const [userKey, data] of Object.entries(collection)) {
     if (excludeKeys.has(userKey)) continue;
+    if (allowedKeys && !allowedKeys.has(userKey)) continue;
     if (!data.entries) continue;
 
     let totalCaught = 0;
@@ -1002,7 +1004,7 @@ export async function getTrainerLeaderboard() {
 
   return Object.values(userStats)
     .sort((a, b) => b.score - a.score)
-    .slice(0, 10);
+    .slice(0, Math.max(0, Math.floor(Number(limit) || 0)));
 }
 
 export function getPrestigeMultiplier(prestigeLevel) {
