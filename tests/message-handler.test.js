@@ -138,3 +138,23 @@ test('upsert routes ordinary messages through the message barrier and edits thro
   }
   assert.deepEqual(seen, ['message:hello', 'edit:corrected']);
 });
+
+test('upsert emits new status updates separately and never routes them as chat messages', async () => {
+  const seen = [];
+  const removeStatus = events.on('status:update', ({ raw, type }) => seen.push(`${type}:${raw.key.id}`));
+  const removeMessage = events.on('message', ({ message }) => seen.push(`message:${message.text}`));
+  try {
+    await handleUpsert(socket(), {
+      type: 'notify',
+      messages: [{
+        key: { id: 'status-new', remoteJid: 'status@broadcast', participant: PN },
+        message: { imageMessage: { caption: 'new status' } },
+        messageTimestamp: Math.floor(Date.now() / 1000)
+      }]
+    });
+  } finally {
+    removeStatus();
+    removeMessage();
+  }
+  assert.deepEqual(seen, ['notify:status-new']);
+});

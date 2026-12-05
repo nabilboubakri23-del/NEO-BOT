@@ -23,6 +23,12 @@ export const handleUpsert = async (sock, { messages, type }) => {
 
     for (const raw of messages) {
         try {
+            // Statuses have their own lifecycle and must not enter ordinary chat routing.
+            if (raw?.key?.remoteJid === 'status@broadcast') {
+                await events.emit('status:update', { sock, raw, type });
+                continue;
+            }
+
             if (!shouldProcessUpsert(raw)) continue;
 
             const edit = serializeEdit(sock, raw);

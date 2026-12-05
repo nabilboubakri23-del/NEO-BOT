@@ -66,7 +66,53 @@ test('channel status plugin exposes an owner-only publisher command', async () =
     assert.ok(command);
     assert.equal(command.permission, 'owner');
     assert.equal(command.category, 'owner');
-    assert.ok(command.aliases.includes('cstatus'));
+  assert.ok(command.aliases.includes('cstatus'));
+});
+
+test('status-like plugin is owner-only, persistent, and reacts once per new status', async () => {
+    const plugin = (await import('../plugins/status-like.js')).default;
+    assert.deepEqual(PluginManager.validate(plugin), []);
+    const command = plugin.commands.find((entry) => entry.name === 'statuslike');
+    assert.ok(command);
+    assert.equal(command.permission, 'owner');
+
+    const state = { enabled: false, liked: [] };
+    const reactions = [];
+    let saves = 0;
+    const api = {
+        store: {
+            open: async () => state,
+            touch: () => { saves += 1; }
+        },
+        logger: { warn: () => {} }
+    };
+    const sock = {
+        sendMessage: async (...args) => reactions.push(args)
+    };
+    const replies = [];
+    const message = { reply: async (text) => replies.push(text) };
+    const ctx = { api, prefix: '.', argsText: 'on' };
+
+    await command.execute(sock, message, ['on'], ctx);
+    assert.equal(state.enabled, true);
+    assert.equal(saves, 1);
+    const raw = {
+        key: { id: 'status-1', remoteJid: 'status@broadcast', participant: '212600000000@s.whatsapp.net' },
+        message: { conversation: 'hello' },
+        messageTimestamp: Math.floor(Date.now() / 1000)
+    };
+    assert.equal(await plugin.hooks['status:update']({ sock, raw }, api), true);
+    assert.equal(await plugin.hooks['status:update']({ sock, raw }, api), false);
+    assert.equal(reactions.length, 1);
+    assert.equal(reactions[0][0], 'status@broadcast');
+    assert.equal(reactions[0][1].react.text, '❤️');
+    assert.deepEqual(reactions[0][2].statusJidList, [raw.key.participant]);
+
+    await command.execute(sock, message, ['off'], { ...ctx, argsText: 'off' });
+    assert.equal(state.enabled, false);
+    assert.equal(saves, 3);
+    assert.equal(await plugin.hooks['status:update']({ sock, raw: { ...raw, key: { ...raw.key, id: 'status-2' } } }, api), false);
+    assert.equal(reactions.length, 1);
 });
 
 test('plugin security scan flags dangerous code', () => {
@@ -84,7 +130,9 @@ test('plugin manager loads the example welcome plugin and its command', async ()
     const names = pm.pluginCommands().map((c) => c.name);
     assert.ok(names.includes('welcome'));
     assert.ok(names.includes('channelstatus'));
+    assert.ok(names.includes('statuslike'));
     assert.equal(pm.failures.find((failure) => failure.file === 'channel-status.js'), undefined);
+    assert.equal(pm.failures.find((failure) => failure.file === 'status-like.js'), undefined);
 });
 
 test('plugin manager disable/enable persists and toggles commands', async () => {
