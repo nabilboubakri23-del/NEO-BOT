@@ -59,12 +59,20 @@ export default {
   cooldown: 2,
   permission: 'owner',
 
-  async execute(sock, message, args, ctx) {
+  async execute(sock, wrapper, argsIn, ctx) {
+    // Resolve the raw Baileys message (the one that has .key) from whatever the bot passes
+    const message = [wrapper, wrapper?.raw, wrapper?.msg, wrapper?.m, wrapper?.message, ctx?.message, ctx?.raw, ctx?.msg]
+      .find((x) => x?.key?.remoteJid);
+    const args = Array.isArray(argsIn) ? argsIn : ctx?.args || wrapper?.args || [];
+    if (!message) {
+      console.log('[channel debug] arg keys:', Object.keys(wrapper || {}), 'ctx keys:', Object.keys(ctx || {}));
+      throw new Error('channel: raw message with key not found (see debug log)');
+    }
     const chat = message.key.remoteJid;
     const sender = message.key.participant || chat;
     const reply = (text) =>
-      typeof message.reply === 'function'
-        ? message.reply(text)
+      typeof wrapper?.reply === 'function'
+        ? wrapper.reply(text)
         : sock.sendMessage(chat, { text }, { quoted: message });
 
     const sub = (args[0] || 'help').toLowerCase();
