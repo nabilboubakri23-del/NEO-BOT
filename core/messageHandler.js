@@ -22,7 +22,7 @@ import { pokemonStore } from '../systems/pokemon/pokemonStore.js';
 import { battleManager } from '../systems/pokemon/battleManager.js';
 import { dispatchBattleControl } from '../systems/pokemon/battleInput.js';
 import events from './events.js';
-import { isSelf } from '../utils/targets.js';
+import { isSelf, personKey } from '../utils/targets.js';
 import { resolveIdentity, resolveMessageTarget } from '../systems/identity/identityResolver.js';
 import governor from '../systems/antiban/index.js';
 
@@ -186,6 +186,7 @@ const resolvePhoneNumber = async (sock, message) => {
         participantAlt: alt
     });
     message.identity = identity;
+    message.personKey = personKey(identity);
     message.senderNumber = identity.number || '';
     message.senderLid = identity.lid || '';
     message.senderJid = identity.jid || message.sender;
@@ -303,7 +304,7 @@ export const handleUpsert = async (sock, { messages, type }) => {
             } else if (!message.fromMe) {
                 // FIXED: Check for battle input (.attack, .defence)
                 if (message.isGroup && message.text) {
-                    const battleResult = battleManager.handleBattleInput(message.chat, message.sender, message.text);
+                    const battleResult = dispatchBattleControl(message, battleManager);
                     if (!battleResult.handled) {
                         trackMessage(message);
                     }

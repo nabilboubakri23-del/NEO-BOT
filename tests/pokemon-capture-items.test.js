@@ -192,7 +192,7 @@ test('concurrent Omega requests revalidate currency and progress under the user 
   wallet.coins = economy.getOmegaRequirements(0).minCoins;
   const collection = await docStore.open(pokemon.COLLECTION_NAME, () => ({}));
   collection[user] = { entries: Array.from({ length: 1200 }, (_, index) => ({
-    name: index % 2 ? 'Pikachu' : 'Eevee', level: 1, dexId: index + 1
+    name: index % 2 ? 'Pikachu' : 'Eevee', level: 1100, dexId: index + 1
   })) };
   docStore.touch(pokemon.COLLECTION_NAME);
   const { performOmega } = await import('../systems/pokemon/progression.js');
@@ -200,6 +200,36 @@ test('concurrent Omega requests revalidate currency and progress under the user 
   assert.equal(results.filter((result) => result.success).length, 1);
   assert.equal(wallet.omegaLevel, 1);
   assert.equal(wallet.coins, 0);
+});
+
+test('Omega eligibility enforces the minimum count and level of owned Pokémon', async () => {
+  const user = '2126000099108';
+  const wallet = economy.ensureAccount({ number: user, lid: user });
+  wallet.prestigeLevel = 50;
+  wallet.omegaLevel = 0;
+  wallet.coins = economy.getOmegaRequirements(0).minCoins;
+  const collection = await docStore.open(pokemon.COLLECTION_NAME, () => ({}));
+  const entries = Array.from({ length: 1200 }, (_, index) => ({
+    name: index % 2 ? 'Pikachu' : 'Eevee', level: 1099, dexId: index + 1
+  }));
+  collection[user] = { entries };
+  docStore.touch(pokemon.COLLECTION_NAME);
+  const { checkOmegaEligibility } = await import('../systems/pokemon/progression.js');
+  entries.pop();
+  const underCount = await checkOmegaEligibility(user);
+  assert.equal(underCount.eligible, false);
+  assert.equal(underCount.reason, 'insufficient_total_pokemon');
+  entries.push({ name: 'Bulbasaur', level: 1099, dexId: 1_000_001 });
+  const underLevel = await checkOmegaEligibility(user);
+  assert.equal(underLevel.eligible, false);
+  assert.equal(underLevel.reason, 'insufficient_leveled');
+  collection[user].entries[0].level = 1100;
+  const eligible = await checkOmegaEligibility(user);
+  assert.equal(eligible.eligible, false);
+  assert.equal(eligible.reason, 'insufficient_leveled');
+  for (const entry of collection[user].entries.slice(0, 50)) entry.level = 1100;
+  const exact = await checkOmegaEligibility(user);
+  assert.equal(exact.eligible, true);
 });
 
 
@@ -248,4 +278,25 @@ test('marketplace-listed Pokémon do not count toward Prestige eligibility', asy
   assert.equal(result.eligible, false);
   assert.equal(result.reason, 'insufficient_dex');
   assert.equal(result.have, 0);
+});
+
+
+test('Omega command reports the incremented level returned by the progression system', async () => {
+  const user = '2126000099109';
+  const wallet = economy.ensureAccount({ number: user, lid: user });
+  wallet.prestigeLevel = 50;
+  wallet.omegaLevel = 0;
+  wallet.coins = economy.getOmegaRequirements(0).minCoins;
+  const collection = await docStore.open(pokemon.COLLECTION_NAME, () => ({}));
+  collection[user] = { entries: Array.from({ length: 1200 }, (_, index) => ({
+    name: index % 2 ? 'Pikachu' : 'Eevee', level: index < 50 ? 1100 : 1, dexId: index + 1
+  })) };
+  docStore.touch(pokemon.COLLECTION_NAME);
+  const omegaCommand = (await import('../commands/pokemon/omega.js')).default;
+  let reply = '';
+  await omegaCommand.execute({}, {
+    senderNumber: user, senderLid: '', senderJid: `${user}@s.whatsapp.net`,
+    pushName: 'Omega Tester', reply: async (text) => { reply = String(text); }
+  }, ['confirm'], { prefix: '.', command: 'omega' });
+  assert.match(reply, /Omega level: \*1\*/);
 });

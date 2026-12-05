@@ -33,7 +33,7 @@ export default {
         return message.reply(box('Omega Failed', [`❌ ${result.reason}`]));
       }
       return message.reply(box('OMEGA!', [
-        `🌌 Omega level: *${result.omegaLevel}*`,
+        `🌌 Omega level: *${result.newOmega}*`,
         `_Your legend continues..._`
       ]));
     }

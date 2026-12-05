@@ -51,14 +51,30 @@ export async function checkOmegaEligibility(userKey) {
   }
 
   const collection = await docStore.open(COLLECTION_NAME, () => ({}));
-  const total = (collection[userKey]?.entries || []).filter(
+  const entries = (collection[userKey]?.entries || []).filter(
     (e) => e.userId !== 'marketplace_listed'
-  ).length;
-  if (total < (reqs.minDex || 500)) {
+  );
+  const total = entries.length;
+  const requiredTotal = reqs.minTotalPokemon ?? reqs.minDex ?? 500;
+  if (total < requiredTotal) {
     return {
       eligible: false,
-      reason: 'insufficient_dex',
+      reason: 'insufficient_total_pokemon',
       have: total,
+      requirements: reqs,
+      wallet
+    };
+  }
+
+  const requiredLevel = reqs.minPokemonLevel ?? 1;
+  const leveled = entries.filter((entry) => (entry.level || 0) >= requiredLevel).length;
+  const requiredLeveled = reqs.minLeveledPokemon ?? 0;
+  if (leveled < requiredLeveled) {
+    return {
+      eligible: false,
+      reason: 'insufficient_leveled',
+      have: leveled,
+      requiredLevel,
       requirements: reqs,
       wallet
     };
