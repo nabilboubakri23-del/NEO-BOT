@@ -29,7 +29,7 @@ const make = ({ name, aliases, description, kinds, need, run }) => ({
 
 export const toimage = make({
     name: 'toimage',
-    aliases: ['toimg', 'topng'],
+    aliases: ['toimg', 'topng', 'لصوره', 'لصورة'],
     description: 'Turn a sticker into an image.',
     kinds: ['sticker'],
     need: 'a sticker',
@@ -38,7 +38,7 @@ export const toimage = make({
 
 export const tomp3 = make({
     name: 'tomp3',
-    aliases: ['toaudio', 'mp3'],
+    aliases: ['toaudio', 'mp3', 'لصوت'],
     description: 'Extract the audio of a video or voice note as MP3.',
     kinds: ['video', 'audio'],
     need: 'a video or a voice note',
@@ -47,7 +47,7 @@ export const tomp3 = make({
 
 export const togif = make({
     name: 'togif',
-    aliases: ['gif'],
+    aliases: ['gif', 'لجيف', 'لچيف'],
     description: 'Turn a short video into a GIF.',
     kinds: ['video'],
     need: 'a video',
