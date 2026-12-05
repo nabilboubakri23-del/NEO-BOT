@@ -22,6 +22,8 @@ const { checkPermissions, createAccess } = await import('../systems/permissions/
 const { invalidateGroup } = await import('../systems/groups/groupCache.js');
 const commandHandler = (await import('../core/commandHandler.js')).default;
 const { CommandHandler } = await import('../core/commandHandler.js');
+const menuCommand = (await import('../commands/system/menu.js')).default;
+const { CATEGORIES, categoryOf } = await import('../systems/menus/menuLayout.js');
 
 // Isolated in-memory backend: tests never touch data/ or MongoDB.
 class MemoryBackend extends FileBackend {
@@ -238,6 +240,59 @@ test('menu: category selection lists its commands with BACK', async () => {
     const json = JSON.stringify(relayed);
     assert.match(json, /\.ping/);
     assert.match(json, /menu:main/);
+});
+
+test('every public menu category exposes all visible commands without exceeding WhatsApp row limits', async () => {
+    const sock = fakeSock();
+    const message = msg(sock, '.menu');
+    const ctx = { access: createAccess(sock, message), prefix: '.' };
+    const commands = commandHandler.visible(ctx.access);
+
+    for (const category of CATEGORIES.filter((entry) => !entry.ownerOnly)) {
+        const expected = commands
+            .filter((command) => categoryOf(command.category).key === category.key)
+            .map((command) => command.minArgs ? `help:cmd:${command.name}` : `.${command.name}`)
+            .sort();
+        const found = [];
+        const pageCount = Math.max(1, Math.ceil(expected.length / 6));
+
+        for (let page = 1; page <= pageCount; page++) {
+            await menuCommand.onSelect(sock, message, ['cat', category.key, String(page)], ctx);
+            const relay = sock.sent.at(-1).relay;
+            const button = relay.interactiveMessage.nativeFlowMessage.buttons.find((entry) => entry.name === 'single_select');
+            const menu = JSON.parse(button.buttonParamsJson);
+            const rows = menu.sections.flatMap((section) => section.rows);
+            assert.ok(rows.length <= 10, `${category.key} page ${page} has ${rows.length} rows`);
+            found.push(...rows.map((row) => row.id).filter((id) => expected.includes(id)));
+            if (page < pageCount) assert.ok(rows.some((row) => row.id === `menu:cat:${category.key}:${page + 1}`));
+            if (page > 1) assert.ok(rows.some((row) => row.id === `menu:cat:${category.key}:${page - 1}`));
+        }
+
+        assert.deepEqual(found.sort(), expected, `all commands must appear for ${category.key}`);
+    }
+});
+
+test('main menu category pages expose every public category and provide previous/next navigation', async () => {
+    const sock = fakeSock();
+    const message = msg(sock, '.menu');
+    const ctx = { access: createAccess(sock, message), prefix: '.' };
+    const expected = CATEGORIES.filter((category) => !category.ownerOnly).map((category) => `menu:cat:${category.key}:1`).sort();
+    const found = [];
+    const pageCount = Math.ceil(expected.length / 8);
+
+    for (let page = 1; page <= pageCount; page++) {
+        await menuCommand.onSelect(sock, message, ['main', String(page)], ctx);
+        const relay = sock.sent.at(-1).relay;
+        const button = relay.interactiveMessage.nativeFlowMessage.buttons.find((entry) => entry.name === 'single_select');
+        const menu = JSON.parse(button.buttonParamsJson);
+        const rows = menu.sections.flatMap((section) => section.rows);
+        assert.ok(rows.length <= 10, `main page ${page} has ${rows.length} rows`);
+        found.push(...rows.map((row) => row.id).filter((id) => expected.includes(id)));
+        if (page < pageCount) assert.ok(rows.some((row) => row.id === `menu:main:${page + 1}`));
+        if (page > 1) assert.ok(rows.some((row) => row.id === `menu:main:${page - 1}`));
+    }
+
+    assert.deepEqual(found.sort(), expected);
 });
 
 test('users: activity tracked', () => {

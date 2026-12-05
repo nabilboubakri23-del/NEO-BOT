@@ -19,6 +19,8 @@ import { getOwners } from '../../systems/owners/ownerStore.js';
  */
 
 const { name: BOT, version, prefix: P, footer, website } = config.bot;
+const CATEGORY_PAGE_SIZE = 6;
+const MENU_PAGE_SIZE = 8;
 
 /** Commands of each category key that the sender may see. */
 const grouped = (access) => {
@@ -36,36 +38,48 @@ const grouped = (access) => {
 const shown = (access, groups = grouped(access)) =>
     CATEGORIES.filter((c) => !c.ownerOnly || access.isOwner || groups.get(c.key).some((cmd) => levelOf(effectiveRank(cmd).rank) > levelOf('user')));
 
-const sendMain = async (sock, message, ctx) => {
+const sendMain = async (sock, message, ctx, requestedPage = 1) => {
     const groups = grouped(ctx.access);
     const categories = shown(ctx.access, groups);
+    const pageCount = Math.max(1, Math.ceil(categories.length / MENU_PAGE_SIZE));
+    const page = Math.min(pageCount, Math.max(1, Number.parseInt(requestedPage, 10) || 1));
+    const pageCategories = categories.slice((page - 1) * MENU_PAGE_SIZE, page * MENU_PAGE_SIZE);
     const sections = [];
-    for (const category of categories) {
+    for (const category of pageCategories) {
         let section = sections.find((s) => s.title === category.section);
         if (!section) sections.push((section = { title: category.section, rows: [] }));
         const count = groups.get(category.key).length;
         section.rows.push({
-            id: `menu:cat:${category.key}`,
+            id: `menu:cat:${category.key}:1`,
             title: category.title,
             description: count ? `${count} command${count > 1 ? 's' : ''} · ${category.description}` : `Coming soon · ${category.description}`
         });
     }
+    if (pageCount > 1) {
+        const navigation = [];
+        if (page > 1) navigation.push({ id: `menu:main:${page - 1}`, title: `⬅ PREVIOUS · ${page - 1}/${pageCount}`, description: 'Browse the previous category page.' });
+        if (page < pageCount) navigation.push({ id: `menu:main:${page + 1}`, title: `NEXT · ${page + 1}/${pageCount} ➜`, description: 'Browse more categories.' });
+        sections.push({ title: `PAGE ${page}/${pageCount}`, rows: navigation });
+    }
     const rank = ctx.access.rank;
-    const body = box(BOT, [`Hello ${message.pushName || 'there'} 👋`, '', footer, `Version: ${version}`, `Your rank: ${rank.emoji} ${rank.label}`, 'Status: Online', '', 'Tap ORDERS and pick a category.']);
+    const body = box(BOT, [`👋 Hello, ${message.pushName || 'there'}!`, '', `${rank.emoji} ${rank.label} · v${version} · Online`, '', `Choose a category · Page ${page}/${pageCount}`, 'Every category is available across the menu pages.']);
 
-    await sendListMenu(sock, message.chat, { title: BOT, body, footer, buttonText: 'ORDERS', sections }, {
+    await sendListMenu(sock, message.chat, { title: `✨ ${BOT} · MENU`, body, footer, buttonText: '📚 BROWSE MENU', sections }, {
         quoted: message.raw,
-        fallbackText: [body, '', ...categories.map((c) => `• ${P}menu ${c.key}  (${c.title})`)].join('\n')
+        fallbackText: [body, '', ...pageCategories.map((c) => `• ${P}menu ${c.key}  (${c.title})`), ...(page < pageCount ? ['', `Next page: ${P}menu page ${page + 1}`] : [])].join('\n')
     });
 };
 
-const sendCategory = async (sock, message, ctx, key) => {
+const sendCategory = async (sock, message, ctx, key, requestedPage = 1) => {
     const category = findCategory(key);
     const groups = grouped(ctx.access);
     if (!category || !shown(ctx.access, groups).includes(category)) return sendMain(sock, message, ctx);
     const commands = groups.get(category.key);
+    const pageCount = Math.max(1, Math.ceil(commands.length / CATEGORY_PAGE_SIZE));
+    const page = Math.min(pageCount, Math.max(1, Number.parseInt(requestedPage, 10) || 1));
+    const pageCommands = commands.slice((page - 1) * CATEGORY_PAGE_SIZE, page * CATEGORY_PAGE_SIZE);
 
-    const rows = commands.map((c) => ({
+    const rows = pageCommands.map((c) => ({
         // Commands that need arguments open their help card instead of running empty.
         id: c.minArgs ? `help:cmd:${c.name}` : `${P}${c.name}`,
         title: `${P}${c.name}${rankBadge(c) ? ` ${rankBadge(c)}` : ''}`,
@@ -74,22 +88,25 @@ const sendCategory = async (sock, message, ctx, key) => {
     const body = box(category.title, [
         category.description,
         '',
-        commands.length ? `${commands.length} command${commands.length > 1 ? 's' : ''} available.` : 'Coming soon. No commands yet.',
-        commands.length ? 'Tap OPEN to choose one.' : 'Tap OPEN to go back.'
+        commands.length ? `${commands.length} command${commands.length > 1 ? 's' : ''} · page ${page}/${pageCount}.` : 'Coming soon. No commands yet.',
+        commands.length ? 'Choose a command below. Use the navigation rows for more.' : 'Use the navigation row to go back.'
     ]);
     const sections = [];
-    if (rows.length) sections.push({ title: category.title, rows: rows.slice(0, 8) });
+    if (rows.length) sections.push({ title: category.title, rows });
+    const navigation = [
+        { id: 'menu:main', title: '⬅ MAIN MENU', description: 'Return to all categories.' }
+    ];
+    if (page > 1) navigation.push({ id: `menu:cat:${category.key}:${page - 1}`, title: `⬅ PREVIOUS · ${page - 1}/${pageCount}`, description: 'Browse the previous command page.' });
+    if (page < pageCount) navigation.push({ id: `menu:cat:${category.key}:${page + 1}`, title: `NEXT · ${page + 1}/${pageCount} ➜`, description: 'Browse more commands in this category.' });
+    if (category.key === 'system') navigation.push({ id: 'menu:panel', title: '⚙ BOT PANEL', description: 'Uptime, links and quick actions.' });
     sections.push({
-        title: 'NAVIGATION',
-        rows: [
-            { id: 'menu:main', title: '⬅ BACK', description: 'Return to the main menu.' },
-            ...(category.key === 'system' ? [{ id: 'menu:panel', title: 'BOT PANEL', description: 'Uptime, links and quick actions.' }] : [])
-        ]
+        title: `NAVIGATION · ${page}/${pageCount}`,
+        rows: navigation
     });
 
-    await sendListMenu(sock, message.chat, { title: category.title, body, footer, buttonText: 'OPEN', sections }, {
+    await sendListMenu(sock, message.chat, { title: `${category.title} · ${page}/${pageCount}`, body, footer, buttonText: '🎮 CHOOSE COMMAND', sections }, {
         quoted: message.raw,
-        fallbackText: [body, '', ...commands.map((c) => `• ${P}${c.name}${c.usage ? ` ${c.usage}` : ''}  ${c.description || ''}`), '', `${P}menu  → back`].join('\n')
+        fallbackText: [body, '', ...pageCommands.map((c) => `• ${P}${c.name}${c.usage ? ` ${c.usage}` : ''}  ${c.description || ''}`), '', page > 1 ? `${P}menu ${category.key} ${page - 1}  → previous page` : '', page < pageCount ? `${P}menu ${category.key} ${page + 1}  → next page` : '', `${P}menu  → main menu`].filter(Boolean).join('\n')
     });
 };
 
@@ -120,8 +137,9 @@ const showOwner = (message) => {
 };
 
 const route = (sock, message, ctx, parts) => {
-    const [what, arg] = parts;
-    if (what === 'cat') return sendCategory(sock, message, ctx, arg);
+    const [what, arg, page] = parts;
+    if (what === 'main') return sendMain(sock, message, ctx, arg);
+    if (what === 'cat') return sendCategory(sock, message, ctx, arg, page);
     if (what === 'panel') return sendPanel(sock, message);
     if (what === 'owner') return showOwner(message);
     return sendMain(sock, message, ctx);
@@ -132,8 +150,8 @@ export default {
     aliases: ['start', 'list'],
     category: 'system',
     description: 'Interactive menu with every category and command.',
-    usage: '[category]',
-    examples: ['', 'system', 'panel'],
+    usage: '[category] [page]',
+    examples: ['', 'games 2', 'panel'],
     permission: 'public',
     cooldown: 2,
 
@@ -144,6 +162,7 @@ export default {
         const target = args[0]?.toLowerCase();
         if (!target) return sendMain(sock, message, ctx);
         if (target === 'panel' || target === 'owner') return route(sock, message, ctx, [target]);
-        return sendCategory(sock, message, ctx, target);
+        if (target === 'page') return sendMain(sock, message, ctx, args[1]);
+        return sendCategory(sock, message, ctx, target, args[1]);
     }
 };
