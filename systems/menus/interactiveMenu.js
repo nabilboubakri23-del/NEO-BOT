@@ -19,9 +19,13 @@ const sendOptions = (sock, quoted) => (quoted ? { quoted, userJid: sock.user?.id
  * library already appends the correct <biz> node for native-flow messages,
  * so the stanza ended up with two <biz> nodes and WhatsApp dropped it silently.
  */
-const relayBuilt = async (sock, builder, jid, quoted) => {
+const relayBuilt = async (sock, builder, jid, quoted, mentions = []) => {
     // No header picture: a full image there looked like a separate photo (user, 2026-11-22).
     const msg = await builder.build(jid, sendOptions(sock, quoted));
+    if (mentions.length) {
+        const im = msg.message?.interactiveMessage || msg.message?.viewOnceMessage?.message?.interactiveMessage;
+        if (im) im.contextInfo = { ...(im.contextInfo || {}), mentionedJid: mentions };
+    }
     await sock.relayMessage(msg.key.remoteJid, msg.message, { messageId: msg.key.id });
     return msg;
 };
@@ -34,7 +38,7 @@ const relayBuilt = async (sock, builder, jid, quoted) => {
  *           sections: { title: string, rows: { id: string, title: string, description?: string }[] }[] }} menu
  * @param {{ quoted?: object, fallbackText?: string }} [options]
  */
-export const sendListMenu = async (sock, jid, menu, { quoted, fallbackText } = {}) => {
+export const sendListMenu = async (sock, jid, menu, { quoted, fallbackText, mentions = [] } = {}) => {
     try {
         const builder = new Button(sock)
             .setTitle(menu.title)
@@ -48,10 +52,10 @@ export const sendListMenu = async (sock, jid, menu, { quoted, fallbackText } = {
                 builder.makeRow('', row.title, row.description || '', row.id);
             }
         }
-        return await relayBuilt(sock, builder, jid, quoted);
+        return await relayBuilt(sock, builder, jid, quoted, mentions);
     } catch (error) {
         log.error(`Interactive list failed, sending text fallback: ${describeError(error)}`);
-        return sock.sendMessage(jid, { text: fallbackText || listFallback(menu) }, quoted ? { quoted } : {});
+        return sock.sendMessage(jid, { text: fallbackText || listFallback(menu), mentions }, quoted ? { quoted } : {});
     }
 };
 
@@ -61,7 +65,7 @@ export const sendListMenu = async (sock, jid, menu, { quoted, fallbackText } = {
  *   { type: 'url',   text, url }    → cta_url
  *   { type: 'copy',  text, code }   → cta_copy
  */
-export const sendButtons = async (sock, jid, message, { quoted, fallbackText } = {}) => {
+export const sendButtons = async (sock, jid, message, { quoted, fallbackText, mentions = message.mentions || [] } = {}) => {
     try {
         const builder = new Button(sock)
             .setTitle(message.title || '')
@@ -75,11 +79,11 @@ export const sendButtons = async (sock, jid, message, { quoted, fallbackText } =
             else if (button.type === 'copy') builder.addCopy(button.text, button.code);
             else throw new Error(`Unsupported button type: ${button.type}`);
         }
-        return await relayBuilt(sock, builder, jid, quoted);
+        return await relayBuilt(sock, builder, jid, quoted, mentions);
     } catch (error) {
         log.error(`Interactive buttons failed, sending text fallback: ${describeError(error)}`);
-        if (message.image) return sock.sendMessage(jid, { image: message.image, caption: fallbackText || buttonsFallback(message) }, quoted ? { quoted } : {});
-        return sock.sendMessage(jid, { text: fallbackText || buttonsFallback(message) }, quoted ? { quoted } : {});
+        if (message.image) return sock.sendMessage(jid, { image: message.image, caption: fallbackText || buttonsFallback(message), mentions }, quoted ? { quoted } : {});
+        return sock.sendMessage(jid, { text: fallbackText || buttonsFallback(message), mentions }, quoted ? { quoted } : {});
     }
 };
 
