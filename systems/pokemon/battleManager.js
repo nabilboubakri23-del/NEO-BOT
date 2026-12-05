@@ -10,6 +10,7 @@ import { pokemonTypeName, translate } from './i18n.js';
 
 const pendingInputs = new Map();
 let messageSender = null;
+let battleResultHandler = null;
 
 /**
  * Set the message sender callback for battle events.
@@ -17,6 +18,25 @@ let messageSender = null;
  */
 export function setBattleMessageSender(sender) {
   messageSender = sender;
+}
+
+/** Set an optional callback for completed battles. */
+export function setBattleResultHandler(handler) {
+  battleResultHandler = typeof handler === 'function' ? handler : null;
+}
+
+async function notifyBattleResult(result) {
+  if (!battleResultHandler) return '';
+  try {
+    return await battleResultHandler(result) || '';
+  } catch (err) {
+    console.error('[Battle] Failed to settle battle result:', err);
+    return '';
+  }
+}
+
+export async function settleBattleResult(result) {
+  return notifyBattleResult(result);
 }
 
 /**
@@ -93,7 +113,7 @@ function getDamagingMoves(pokemonData) {
 /**
  * Create a new battle between two fighters.
  */
-export function createBattle(groupId, fighter1, fighter2, isWager = false) {
+export function createBattle(groupId, fighter1, fighter2) {
   const firstTurn = Math.random() < 0.5 ? 1 : 2;
   const battle = {
     groupId,
@@ -107,9 +127,8 @@ export function createBattle(groupId, fighter1, fighter2, isWager = false) {
     defending: { 1: false, 2: false },
     moveCooldowns: { 1: {}, 2: {} },
     usedMoves: { 1: null, 2: null },
-    isWager,
-    startedAt: Date.now(),
-    wagerPokemon: isWager ? { fighter1: fighter1.pokemonName, fighter2: fighter2.pokemonName } : null
+    rewardEligible: false,
+    startedAt: Date.now()
   };
 
   activeBattles.set(groupId, battle);
@@ -222,8 +241,11 @@ export async function processBattleTurn(groupId, action) {
     const winner = opponent;
     const loser = currentFighter;
     deleteBattle(groupId);
-    await sendBattleMessage(groupId, translate('pokemon.battle.timeout', { loser: loser.name, winner: winner.name }));
-    return { ended: true, reason: 'timeout', winner, loser, winnerNum: opponentNum };
+    const result = { ended: true, reason: 'timeout', winner, loser, winnerNum: opponentNum, battle };
+    const rewardMessage = await notifyBattleResult(result);
+    const text = translate('pokemon.battle.timeout', { loser: loser.name, winner: winner.name });
+    await sendBattleMessage(groupId, rewardMessage ? `${text}\n\n${rewardMessage}` : text);
+    return result;
   }
 
   if (action.type === 'attack') {
@@ -301,8 +323,11 @@ export async function processBattleTurn(groupId, action) {
     const winner = currentFighter;
     const loser = opponent;
     deleteBattle(groupId);
+    const result = { ended: true, reason: 'knockout', winner, loser, winnerNum: fighterNum, battle };
+    const rewardMessage = await notifyBattleResult(result);
+    if (rewardMessage) logs.push(`\n${rewardMessage}`);
     await sendBattleMessage(groupId, formatBattleStatus(battle) + '\n' + logs.join('\n'));
-    return { ended: true, winner, loser, winnerNum: fighterNum };
+    return result;
   }
 
   // Switch turns
@@ -387,10 +412,6 @@ export function formatBattleStatus(battle) {
   text += `━━━━━━━━━━━━━━━━━━━\n`;
   text += `${translate('pokemon.battle.status.turn', { name: battle.turn === 1 ? f1.name : f2.name, round: battle.round })}\n`;
 
-  if (battle.isWager) {
-    text += `${translate('pokemon.battle.status.wager')}\n`;
-  }
-
   return text;
 }
 
@@ -425,5 +446,7 @@ export const battleManager = Object.freeze({
   startBattle,
   formatBattleStatus,
   formatBattlePrompt,
-  setBattleMessageSender
+  setBattleMessageSender,
+  setBattleResultHandler,
+  settleBattleResult
 });
