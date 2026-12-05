@@ -1,5 +1,6 @@
 import config from '../../config/config.js';
 import { chat, isAiEnabled } from '../../systems/ai/aiClient.js';
+import { sendButtons } from '../../systems/menus/interactiveMenu.js';
 import { personKey, senderOf } from '../../utils/targets.js';
 import { UsageError, UserError } from '../../utils/errors.js';
 
@@ -45,12 +46,17 @@ export default {
             const imagePrompt = stripCodeFence(result);
             if (!imagePrompt) throw new UserError('The AI returned an empty prompt. Try a different idea.');
 
-            return message.reply(
+            const body =
                 `🎨 *مولّد وصف الصور بالذكاء الاصطناعي*\n\n` +
                 `💡 *فكرتك:* ${idea}\n\n` +
                 `✨ *Prompt جاهز للنسخ:*\n\`\`\`\n${imagePrompt}\n\`\`\`\n\n` +
-                `_استخدمه في Midjourney أو DALL·E أو Stable Diffusion · ${config.bot.name}_`
-            );
+                `_استخدمه في Midjourney أو DALL·E أو Stable Diffusion · ${config.bot.name}_`;
+            return sendButtons(sock, message.chat, {
+                title: 'AI IMAGE PROMPT',
+                body,
+                footer: config.bot.footer,
+                buttons: [{ type: 'copy', text: '📋 نسخ الـPrompt', code: imagePrompt }]
+            }, { quoted: message.raw, fallbackText: body });
         } finally {
             pending.delete(person);
         }

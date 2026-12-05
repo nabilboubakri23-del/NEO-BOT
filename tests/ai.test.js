@@ -106,17 +106,29 @@ test('AI image prompt command uses the configured AI client and returns a copyab
     };
 
     const c = conversation('212600123461');
-    await run(imagePrompt, c, 'قطة رائدة فضاء على القمر');
+    const sent = [];
+    const sock = { user: { id: 'bot@s.whatsapp.net' }, relayMessage: async (_jid, payload) => { sent.push(payload); } };
+    const parsed = parseCommand('.prompt قطة رائدة فضاء على القمر', '.');
+    await imagePrompt.execute(sock, c.message, parsed.args, parsed);
     assert.match(requests[0].messages[0].content, /exactly one polished image-generation prompt in English/i);
     assert.equal(requests[0].messages[1].content, 'قطة رائدة فضاء على القمر');
-    assert.match(c.replies[0], /Prompt جاهز للنسخ/);
-    assert.match(c.replies[0], /```\nA cinematic astronaut cat/);
-    assert.match(c.replies[0], /\n```/);
-    assert.doesNotMatch(c.replies[0], /```text/);
+    const interactive = sent[0].interactiveMessage;
+    const prompt = 'A cinematic astronaut cat on the moon, detailed silver suit, Earth in the background, dramatic blue rim light, wide-angle composition.';
+    assert.match(interactive.body.text, /Prompt جاهز للنسخ/);
+    assert.match(interactive.body.text, /```\nA cinematic astronaut cat/);
+    assert.match(interactive.body.text, /\n```/);
+    assert.doesNotMatch(interactive.body.text, /```text/);
+    assert.deepEqual(JSON.parse(interactive.nativeFlowMessage.buttons[0].buttonParamsJson), {
+        display_text: '📋 نسخ الـPrompt', copy_code: prompt
+    });
 
     const quoted = conversation('212600123462');
-    await run(imagePrompt, quoted, '', { quoted: { text: 'a samurai in a neon city' } });
+    const quotedSent = [];
+    const quotedSock = { user: { id: 'bot@s.whatsapp.net' }, relayMessage: async (_jid, payload) => { quotedSent.push(payload); } };
+    const quotedCommand = parseCommand('.prompt', '.');
+    await imagePrompt.execute(quotedSock, { ...quoted.message, quoted: { text: 'a samurai in a neon city' } }, quotedCommand.args, quotedCommand);
     assert.equal(requests[1].messages[1].content, 'a samurai in a neon city');
+    assert.equal(JSON.parse(quotedSent[0].interactiveMessage.nativeFlowMessage.buttons[0].buttonParamsJson).display_text, '📋 نسخ الـPrompt');
     await assert.rejects(run(imagePrompt, conversation('212600123463'), ''), (error) => error.name === 'UsageError');
 });
 
