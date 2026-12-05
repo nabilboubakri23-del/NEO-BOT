@@ -1,6 +1,6 @@
 # NEO BOT
 
-> **Current release: v1.26.0.** The single source of truth is `package.json`; `config.bot.version`, menus, stats, logs and built-in plugin versions read from it. Older section labels (for example `v1.4.0`) identify when a feature was introduced, not the current bot version.
+> **Current release: v1.27.0.** The single source of truth is `package.json`; `config.bot.version`, menus, stats, logs and built-in plugin versions read from it. Older section labels (for example `v1.4.0`) identify when a feature was introduced, not the current bot version.
 
 Modular WhatsApp bot. Phase 1: connection, dual authentication, encrypted sessions,
 auto-reconnect, message handling, real interactive list menu, `.menu` and `.ping`.
@@ -111,6 +111,27 @@ Alternatively set `AUTH_METHOD=qr` or `AUTH_METHOD=phone` + `PAIRING_NUMBER`.
 | `.autoreply` / `.autoreact on\|off\|list\|add\|del` | admins on/off · owners add/del | Auto-replies / reactions, OFF in every chat by default (plugin `autoresponder`). |
 | **Owner** | | |
 | `.join <link>` · `.leave` · `.setbotpp` | 👑 owner+ | Join a group, leave this group, bot profile picture. |
+
+## What's new in v1.27.0
+
+### New games
+- 🚀 **سفينة الظلال** (`.impostor`): Impostor × Among Us for groups, with roles, tasks, sabotage, a narrated story and lifetime stats.
+- 💣 **القنبلة الموقوتة** (`.bomb`): hot-potato bomb passed by mention, shrinking fuse, ranking with points and optional coin stakes.
+- 🕵️ **Valdora** narrative mafia game.
+- ⚡ **Pokémon** world: spawns and catching, Pokédex, inventory and shop, raids, wishes (gacha), prestige and Omega items, trainer battles with PvP rewards and beginner protection, power ranking and leaderboards, full Arabic localization.
+
+### AI and media
+- `.meta` Meta-AI-style rich replies with clickable suggestions, owner `.airich` demo, `.img` image generation, an AI image-prompt generator, copy buttons on prompts.
+- Safe public media links command.
+
+### Tools and owner
+- Persistent internal contact book.
+- Owner channel status publisher and auto-likes for new statuses.
+- Menus: better pagination and category navigation; new Sticker Studio, Smart Tools and Sub-Bots categories. Buttons and lists can mention users.
+
+### Fixes and internals
+- Refactored WhatsApp message pipeline; canonical PN/LID identity used across games and battles.
+- Economy and Pokémon race-condition fixes, JSON import fixes, rank permission and XP test fixes, better Arabic message layout.
 
 ## Weekly XP and hardened ranks (v1.25.0)
 
