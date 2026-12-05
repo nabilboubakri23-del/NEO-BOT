@@ -120,7 +120,7 @@ class ConnectionManager extends EventEmitter {
                 // Reuse group metadata already fetched for permission checks.
                 cachedGroupMetadata: async (jid) => peekGroup(jid)
             });
-            // Track ids of everything the bot sends (see messageHandler).
+            // Track ids of everything the bot sends (see systems/security/dedupe.js).
             const send = sock.sendMessage.bind(sock);
             sock.sendMessage = async (...args) => {
                 const sent = await send(...args);
