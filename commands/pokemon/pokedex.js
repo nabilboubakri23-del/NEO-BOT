@@ -72,14 +72,17 @@ export default {
     const start = (page - 1) * perPage;
     const items = filtered.slice(start, start + perPage);
 
-    let list = `${t('pokemon.pokedex.header', { trainer: targetName.toUpperCase() })}\n\n`;
+    let list = `${t('pokemon.pokedex.header', { trainer: targetName })}\n\n`;
     list += `${t('pokemon.pokedex.summary', { total: stats.total, unique: stats.unique })}\n`;
     if (tag) list += `${t('pokemon.pokedex.filter', { tag, count: filtered.length })}\n`;
     list += `━━━━━━━━━━━━━━━━━━━━\n`;
 
     items.forEach((p, i) => {
       const rank = start + i + 1;
-      list += `${getLevelBadge(p.bestLevel)} *#${rank}* │ ${p.isShiny ? '✨ ' : ''}*${p.name}* — Lv.${p.bestLevel} (×${p.count})\n`;
+      list += `${t('pokemon.pokedex.row', {
+        badge: getLevelBadge(p.bestLevel), rank, shiny: p.isShiny ? '✨ ' : '',
+        name: p.name, level: p.bestLevel, count: p.count
+      })}\n`;
     });
 
     list += `━━━━━━━━━━━━━━━━━━━━\n`;

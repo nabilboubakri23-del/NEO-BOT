@@ -4,8 +4,8 @@ import { badge, getRank, levelOf } from './ranks.js';
  * Rank hierarchy enforcement.
  * - The linked bot account is the permanent root creator.
  * - Only root may appoint/remove the second creator (two creators total).
- * - Owners may manage ranks through Owner, including granting/revoking co-owner.
- * - Owners may not target creators; creator remains outside the owner hierarchy.
+ * - Only a creator may grant or revoke Owner rank.
+ * - Owners may manage ranks below Owner, but may not target creators or other Owners.
  * - Moderator and below may only manage strictly lower ranks.
  */
 
@@ -19,8 +19,6 @@ export const canTarget = (actor, target) => {
     if (target.root) return deny('The bot account is the permanent creator and cannot be targeted.');
     if (actor.root) return OK;
     if (target.name === 'creator') return deny('A creator cannot be targeted; only the bot account can act on a creator.');
-    // Co-owners can administer one another's Owner rank. They still cannot touch creators.
-    if (actor.name === 'owner' && target.name === 'owner') return OK;
     if (actor.name === 'creator') return OK;
     if (target.level >= actor.level) return deny(`${badge(target.name)} is not below your rank (${badge(actor.name)}).`);
     return OK;
@@ -35,11 +33,11 @@ export const canSetRank = (actor, target, next) => {
     const reach = canTarget(actor, target);
     if (!reach.ok) return reach;
     if (target.name === 'creator') return deny('A creator cannot be changed through rank management.');
-    if (wanted.name === 'owner' && actor.name !== 'creator' && actor.name !== 'owner') {
-        return deny(`Only a Creator or Owner can grant ${badge('owner')}.`);
+    if (wanted.name === 'owner' && actor.name !== 'creator') {
+        return deny(`Only the creator can grant ${badge('owner')}.`);
     }
-    if (target.name === 'owner' && actor.name !== 'creator' && actor.name !== 'owner') {
-        return deny(`Only a Creator or Owner can remove ${badge('owner')}.`);
+    if (target.name === 'owner' && actor.name !== 'creator') {
+        return deny(`Only the creator can remove ${badge('owner')}.`);
     }
     if (actor.name !== 'creator' && actor.name !== 'owner' && wanted.level >= actor.level) {
         return deny(`You can only grant ranks below ${badge(actor.name)}.`);

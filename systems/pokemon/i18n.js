@@ -26,9 +26,15 @@ export function getPokemonLocale(message = null) {
 export function translate(key, values = {}, locale = defaultLocale) {
   const selected = supportedLocales.has(String(locale).toLowerCase()) ? String(locale).toLowerCase() : defaultLocale;
   const template = locales[selected][key] ?? locales.en[key] ?? key;
-  return String(template).replace(/\{\{\s*([\w.]+)\s*\}\}/g, (match, name) => {
+  const source = String(template);
+  return source.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (match, name, offset) => {
     const value = name.split('.').reduce((current, part) => current?.[part], values);
-    return value == null ? match : String(value);
+    if (value == null) return match;
+    const rendered = String(value);
+    const inCode = (source.slice(0, offset).match(/`/g) || []).length % 2 === 1;
+    return selected === 'ar' && !inCode && /[A-Za-z0-9]/.test(rendered)
+      ? `\u2068${rendered}\u2069`
+      : rendered;
   });
 }
 

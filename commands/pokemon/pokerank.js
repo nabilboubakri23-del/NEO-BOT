@@ -67,7 +67,7 @@ export default {
         : start + i - unrankedCount + 1;
       const score = pokemon.baseStatTotal === null ? t('pokemon.rank.not_available') : pokemon.baseStatTotal;
       const types = Array.isArray(pokemon.types) && pokemon.types.length ? ` · ${pokemon.types.map((type) => t(`pokemon.type.${String(type).toLowerCase()}`)).join('/')}` : '';
-      lines.push(`*${rank === '—' ? rank : `${rank}.`} ${pokemon.name}* — BST: *${score}*${types}`);
+      lines.push(`*${rank === '—' ? rank : `${rank}.`} ${pokemon.name}* — ${t('pokemon.rank.score')}: *${score}*${types}`);
       lines.push(`_${shorten(pokemonDescription(pokemon.description, getPokemonLocale(message)))}_`);
       if (i < entries.length - 1) lines.push('');
     }

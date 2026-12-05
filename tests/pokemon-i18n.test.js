@@ -23,6 +23,15 @@ test('Pokémon locale catalogs have matching keys and template variables', () =>
   }
 });
 
+test('Prestige is bilingual in both locales while Omega keeps its original name', () => {
+  const ar = getLocaleCatalog('ar');
+  const en = getLocaleCatalog('en');
+  assert.match(ar['pokemon.profile.prestige'], /الهيبة \(Prestige\)/);
+  assert.match(en['pokemon.profile.prestige'], /Prestige \(الهيبة\)/);
+  assert.match(ar['pokemon.shop.title.omega'], /OMEGA/);
+  assert.match(en['pokemon.shop.title.omega'], /OMEGA/);
+});
+
 test('Arabic is the default Pokémon language unless explicitly configured otherwise', () => {
   const configured = String(process.env.POKEMON_LANGUAGE || '').toLowerCase();
   assert.equal(getDefaultPokemonLocale(), ['ar', 'en'].includes(configured) ? configured : 'ar');
@@ -37,6 +46,15 @@ test('spawn translations preserve template variables in Arabic and English', () 
   assert.match(english, /wild Pikachu appeared/i);
   assert.match(arabic, /\.catch Pikachu/);
   assert.match(english, /\.catch Pikachu/);
+});
+
+test('Arabic translations isolate Latin names but keep command arguments copyable', () => {
+  const arabic = translate('pokemon.main.details.not_found', { trainer: 'Alex', pokemon: 'Pikachu' }, 'ar');
+  assert.match(arabic, /\u2068Alex\u2069/);
+  assert.match(arabic, /\u2068Pikachu\u2069/);
+  const spawn = translate('pokemon.spawn.standard', { name: 'Pikachu', prefix: '.' }, 'ar');
+  assert.match(spawn, /`\.catch Pikachu`/);
+  assert.doesNotMatch(spawn, /`\.catch \u2068Pikachu\u2069`/);
 });
 
 test('Pokédex descriptions are localized without changing the source text', () => {
@@ -64,11 +82,11 @@ test('main Pokémon help follows the selected player language', async () => {
     reply: async (text) => { reply = String(text); }
   };
   await pokemonCommand.execute(null, message, [], { prefix: '.', command: 'pokemon' });
-  assert.match(reply, /الاستخدامات والأوامر/);
+  assert.match(reply, /الأوامر وطريقة استخدامها/);
 
   message.pokemonLocale = 'en';
   await pokemonCommand.execute(null, message, [], { prefix: '.', command: 'pokemon' });
-  assert.match(reply, /Usages & Descriptions/);
+  assert.match(reply, /Commands & how to use them/);
 });
 
 test('pokeuse accepts Arabic item display names without changing item identifiers', async () => {

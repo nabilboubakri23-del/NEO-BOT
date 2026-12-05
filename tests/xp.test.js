@@ -115,7 +115,7 @@ test('earned vs wallet: only earned XP moves tiers and ranks', () => {
     xp.adjustWallet(who(C), 50_000, { now: T0 });
     assert.equal(xp.getXpAccount(who(C), T0).earned, 2400, 'admin XP never counts as earned');
     assert.equal(xp.earnedRank(who(C), T0), 'premium');
-    assert.equal(resolveRank(person(C)).name !== 'vip', true);
+    assert.equal(resolveRank(person(C), T0).name, 'premium');
 });
 
 test('send: tax, limits, no self, needs an account', () => {
@@ -195,7 +195,7 @@ test('creators: the bot account is permanent, only it picks the second creator (
     assert.throws(() => service.banUser(actor2, who(BOT)), /permanent creator/);
     // Through WhatsApp: the second creator cannot add a creator, the bot account can (and replaces).
     assert.match(await run(`.owner creator ${A}`, CREATOR2), /Only the bot account/);
-    assert.match(await run(`.owner creator ${A}`, BOT, { fromMe: true }), /CREATOR SET/);
+    assert.match(await run(`.owner creator ${A}`, BOT, { fromMe: true }), /CREATOR APPOINTED/);
     assert.equal(resolveRank(person(A)).name, 'creator');
     assert.equal(resolveRank(person(CREATOR2)).name, 'user', 'replaced: still only two creators');
     await service.setCreator(root, who(CREATOR2));

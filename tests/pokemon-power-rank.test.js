@@ -20,9 +20,10 @@ test('power ranking command returns the requested page and usage for invalid pag
   let response = '';
   const message = { reply: async (text) => { response = text; return text; } };
   await command.execute(null, message, ['1']);
-  assert.match(response, /1\/\d+/);
+  const readable = response.replace(/[\u2066-\u2069]/g, '');
+  assert.match(readable, /1\/\d+/);
   assert.match(response, /Wishiwashi/);
-  assert.match(response, /BST/);
+  assert.match(response, /مجموع الإحصاءات/);
   await command.execute(null, message, ['nope']);
   assert.match(response, /\.pokepower/);
 });

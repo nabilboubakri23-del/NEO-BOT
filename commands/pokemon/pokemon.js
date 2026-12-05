@@ -86,7 +86,7 @@ async function handleList(sock, message, args, userKey, ctx, t) {
   const startIdx = (page - 1) * perPage;
   const pageItems = filteredDex.slice(startIdx, startIdx + perPage);
 
-  let list = `\n    ${t('pokemon.main.list.title', { name: senderName.toUpperCase() })}\n`;
+  let list = `\n    ${t('pokemon.main.list.title', { name: senderName })}\n`;
   list += `\n\n`;
   list += `${t('pokemon.main.list.summary', { total: stats.total, unique: stats.unique })}\n`;
   if (tag) {
@@ -98,7 +98,7 @@ async function handleList(sock, message, args, userKey, ctx, t) {
     const p = pageItems[i];
     const rank = startIdx + i + 1;
     const lvlBadge = getLevelBadge(p.bestLevel);
-    list += `${lvlBadge} *#${rank}* │ *${p.name}* — Lv.${p.bestLevel} (×${p.count})\n`;
+    list += `${t('pokemon.main.list.row', { badge: lvlBadge, rank, name: p.name, level: p.bestLevel, count: p.count })}\n`;
   }
 
   list += `━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
@@ -148,9 +148,10 @@ async function handleDetails(sock, message, args, userKey, ctx, t) {
     const bs = details.baseStats;
     bst = (bs.hp || 0) + (bs.atk || 0) + (bs.def || 0) + (bs.spAtk || 0) + (bs.spDef || 0) + (bs.speed || 0);
     statsBlock = `📊 *${t(prestigeMult > 1 ? 'pokemon.main.label.boosted_stats' : 'pokemon.main.label.stats')}:*${prestigeStr}` +
-      `  ❤️ *HP:* ${bs.hp || '??'}  │  ⚔️ *ATK:* ${bs.atk || '??'}  │  🛡️ *DEF:* ${bs.def || '??'}\n` +
-      `  🔮 *SP.ATK:* ${bs.spAtk || '??'}  │  🛡️ *SP.DEF:* ${bs.spDef || '??'}  │  ⚡ *SPEED:* ${bs.speed || '??'}\n` +
-      `  📈 *BST:* ${bst}${prestigeMult > 1 ? ` (×${prestigeMult})` : ''}\n\n`;
+      `${t('pokemon.main.stats.row_one', { hp: bs.hp ?? '??', atk: bs.atk ?? '??' })}\n` +
+      `${t('pokemon.main.stats.row_two', { def: bs.def ?? '??', spAtk: bs.spAtk ?? '??' })}\n` +
+      `${t('pokemon.main.stats.row_three', { spDef: bs.spDef ?? '??', speed: bs.speed ?? '??' })}\n` +
+      `${t('pokemon.main.stats.total', { total: `${bst}${prestigeMult > 1 ? ` (×${prestigeMult})` : ''}` })}\n\n`;
   }
 
   let rarityBadge = t(`pokemon.main.rarity.${details.rarity?.toLowerCase()}`);
@@ -162,12 +163,12 @@ async function handleDetails(sock, message, args, userKey, ctx, t) {
   const nameLower = details.name.toLowerCase();
 
   if (details.rarity === 'easter egg') {
-    cardText = `💎 *${details.name.toUpperCase()}*\n\n` +
+    cardText = `💎 *${details.name}*\n\n` +
       `${t('pokemon.main.label.trainer')}: *${targetName}*\n` +
       `${t('pokemon.main.label.rarity')}: ${t('pokemon.main.label.egg')}\n` +
       `${t('pokemon.main.label.level')}: *${details.bestLevel}*\n\n` + statsBlock;
   } else {
-    cardText = `${t('pokemon.main.card.title', { name: details.name.toUpperCase() })}\n\n` +
+    cardText = `${t('pokemon.main.card.title', { name: details.name })}\n\n` +
       `👤 ${t('pokemon.main.label.trainer')}: ${targetName}\n` +
       `🆔 ${t('pokemon.main.label.dex')}: #${details.dexId}\n` +
       `⭐ ${t('pokemon.main.label.rarity')}: ${rarityBadge}\n` +
@@ -189,8 +190,8 @@ async function handleDetails(sock, message, args, userKey, ctx, t) {
     if (damagingAttacks.length > 0) {
       cardText += `⚔️ *${t('pokemon.main.label.moves')}:*\n`;
       for (const atk of damagingAttacks.slice(0, 4)) {
-        const accStr = atk.accuracy ? ` │ ACC: ${atk.accuracy}%` : '';
-        cardText += `  ▸ *${atk.name}* (${t(`pokemon.type.${String(atk.type).toLowerCase()}`)}) │ PWR: ${atk.power}${accStr}\n`;
+        const accuracy = atk.accuracy ? ` · ${t('pokemon.main.move.accuracy', { accuracy: atk.accuracy })}` : '';
+        cardText += `  ▸ *${atk.name}* (${t(`pokemon.type.${String(atk.type).toLowerCase()}`)}) — ${t('pokemon.main.move.power', { power: atk.power })}${accuracy}\n`;
       }
       cardText += `\n`;
     }

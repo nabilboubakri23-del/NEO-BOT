@@ -160,7 +160,7 @@ export default {
       if (!removed) return message.reply(box(t('pokemon.use.no_item_title'), [t('pokemon.use.no_item', { item: pokemonItemName(item.id, locale) })]));
       const w = ensureAccount(who);
       w.diaperModeSpawns = (w.diaperModeSpawns || 0) + 20;
-      return message.reply(box(t('pokemon.use.diaper.title'), [t('pokemon.use.diaper.success', { count: w.diaperModeSpawns })]));
+      return message.reply(box(t('pokemon.use.diaper.title'), [t('pokemon.use.diaper.success', { count: w.diaperModeSpawns, prefix: ctx.prefix })]));
     }
 
     if (item.id === 'literally karen') {

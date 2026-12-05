@@ -10,7 +10,7 @@ import { resolveUserTarget } from '../../utils/targets.js';
 /**
  * .powers — centralized rank administration.
  * Creator: appoint/remove the second creator (two total, including the bot account).
- * Owner: grant/revoke ranks up to Owner. Owners cannot modify either Creator.
+ * Owner: manage ranks below Owner. Only a Creator may grant/revoke Owner rank.
  */
 
 const log = child('powers');
@@ -34,12 +34,12 @@ const actions = {
         ];
         if (!data.admins.length) lines.push('None yet.');
         data.admins.forEach((a, i) => lines.push(`${i + 1}. ${describe(a)}${a.name ? `  ${a.name}` : ''}`));
-        lines.push('', 'Owners can grant/revoke ranks up to Owner.', 'Creator rank is controlled only by the linked bot account.');
+        lines.push('', 'Owners can manage ranks below Owner.', 'Only a Creator can grant/revoke Owner rank.', 'Creator rank is controlled only by the linked bot account.');
         await message.reply(panel('POWER REGISTRY', lines));
     },
 
     async add(sock, message, [arg], ctx) {
-        if (!isOwnerManager(ctx)) return message.reply(panel('POWERS', ['Only Owner or Creator can grant Owner rank.']));
+        if (!isOwnerManager(ctx)) return message.reply(panel('POWERS', ['Only Owner or Creator can manage Owner rank.']));
         const target = await resolveTarget(sock, message, arg);
         if (!target) return message.reply(panel('POWERS', [`Usage: ${CMD} add <number|@mention|reply>`]));
         const result = await changeRank({ rank: ctx.access.rank, person: message }, target, 'owner');
@@ -54,7 +54,7 @@ const actions = {
     },
 
     async del(sock, message, [arg], ctx) {
-        if (!isOwnerManager(ctx)) return message.reply(panel('POWERS', ['Only Owner or Creator can revoke Owner rank.']));
+        if (!isOwnerManager(ctx)) return message.reply(panel('POWERS', ['Only Owner or Creator can manage Owner rank.']));
         const target = await resolveTarget(sock, message, arg);
         if (!target) return message.reply(panel('POWERS', [`Usage: ${CMD} del <number|@mention|reply>`]));
         if (rankOfTarget(target).name !== 'owner') return message.reply(panel('POWERS', ['This person does not currently hold Owner rank.']));
@@ -64,7 +64,7 @@ const actions = {
     },
 
     async creator(sock, message, [arg], ctx) {
-        if (!ctx.access.isRoot) return message.reply(panel('CREATORS', ['Only the linked bot account can appoint or remove the second Creator.']));
+        if (!ctx.access.isRoot) return message.reply(panel('CREATORS', ['Only the bot account can appoint or remove the second Creator.']));
         const actor = { rank: ctx.access.rank, person: message };
         if (['del', 'remove', 'rm', 'delete'].includes(String(arg || '').toLowerCase())) {
             const removed = await removeCreator(actor);
@@ -121,7 +121,7 @@ export default {
                 `${CMD} creator del  → remove second Creator (linked bot account only)`,
                 `${CMD} reload  → reload local owner data`,
                 '',
-                'Owner can manage ranks up to Owner; Creator is reserved to the linked bot account.',
+                'Owner can manage ranks below Owner. Only a Creator can grant or revoke Owner rank.',
                 'Targets can be supplied as a number, @mention, or reply.'
             ]));
         }
