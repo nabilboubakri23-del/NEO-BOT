@@ -59,6 +59,16 @@ test('plugin validation', () => {
     assert.ok(PluginManager.validate(null).length);
 });
 
+test('channel status plugin exposes an owner-only publisher command', async () => {
+    const plugin = (await import('../plugins/channel-status.js')).default;
+    assert.deepEqual(PluginManager.validate(plugin), []);
+    const command = plugin.commands.find((entry) => entry.name === 'channelstatus');
+    assert.ok(command);
+    assert.equal(command.permission, 'owner');
+    assert.equal(command.category, 'owner');
+    assert.ok(command.aliases.includes('cstatus'));
+});
+
 test('plugin security scan flags dangerous code', () => {
     assert.ok(PluginManager.scan("import cp from 'child_process'; cp.exec('ls')").length);
     assert.ok(PluginManager.scan('const k = process.env.MONGODB_URI').length);
@@ -73,6 +83,8 @@ test('plugin manager loads the example welcome plugin and its command', async ()
     assert.ok(result.active >= 1, 'welcome plugin should be active');
     const names = pm.pluginCommands().map((c) => c.name);
     assert.ok(names.includes('welcome'));
+    assert.ok(names.includes('channelstatus'));
+    assert.equal(pm.failures.find((failure) => failure.file === 'channel-status.js'), undefined);
 });
 
 test('plugin manager disable/enable persists and toggles commands', async () => {
