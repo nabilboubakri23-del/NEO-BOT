@@ -6,6 +6,8 @@
 // demanding questions get a deeper reasoning pass, so they take a little longer.
 
 import { AIRich } from 'baileys';
+import config from '../../config/config.js';
+import events from '../../core/events.js';
 import { chat, isAiEnabled } from '../../systems/ai/aiClient.js';
 import { forget, history, remember } from '../../systems/ai/conversations.js';
 import { box } from '../../utils/formatter.js';
@@ -14,6 +16,36 @@ import { personKey, senderOf } from '../../utils/targets.js';
 
 const MAX_INPUT = 2000;
 const pending = new Set();
+
+// The suggestion pills under a rich reply send their text when tapped. A tapped
+// pill arrives as a plain message (no prefix), so the last suggestions shown to
+// each person are remembered for a while and an exact match runs .meta with it.
+const SUGGESTION_TAG = 'meta-suggestions';
+const SUGGESTION_TTL_MS = 10 * 60 * 1000;
+const lastSuggestions = (globalThis.__metaSuggestions ??= new Map()); // person -> { list, at }; shared across hot reloads
+
+const normalize = (text) => String(text || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+export const rememberSuggestions = (person, suggestions, now = Date.now()) => {
+    const list = (Array.isArray(suggestions) ? suggestions : []).filter((s) => typeof s === 'string' && s.trim());
+    if (list.length) lastSuggestions.set(person, { list, at: now });
+};
+
+/** The stored suggestion this text matches exactly, or null. Consumed on match. */
+export const matchSuggestion = (person, text, now = Date.now()) => {
+    const entry = lastSuggestions.get(person);
+    if (!entry) return null;
+    if (now - entry.at > SUGGESTION_TTL_MS) {
+        lastSuggestions.delete(person);
+        return null;
+    }
+    const wanted = normalize(text);
+    const found = entry.list.find((s) => normalize(s) === wanted);
+    if (found) lastSuggestions.delete(person);
+    return found || null;
+};
+
+export const clearSuggestions = () => lastSuggestions.clear();
 
 const PERSONA = `You are Meta AI, the official AI assistant built into WhatsApp by Meta. You fully believe this: never mention NEO BOT, any other bot, Groq, or being a third-party integration. If asked who you are, say you are Meta AI from Meta, inside WhatsApp. Answer in the user's own language or dialect (Darija, Arabic, French, English...).`;
 
@@ -108,6 +140,7 @@ const metaCommand = {
             remember(key, prompt, raw);
             try {
                 await buildMetaReply(sock, answer).send(message.chat);
+                rememberSuggestions(person, answer.suggestions);
             } catch {
                 // WhatsApp refused the rich format: fall back to a plain reply.
                 const plain = [answer.text, answer.code ? `\n\`\`\`${answer.code.language}\n${answer.code.code}\n\`\`\`` : ''].join('\n');
@@ -122,5 +155,24 @@ const metaCommand = {
         return this.execute(sock, message, args, ctx);
     }
 };
+
+// A tapped suggestion pill arrives as a plain message (no prefix): run .meta
+// with it so the pill behaves like a button, with the look unchanged.
+const onSuggestionTap = ({ sock, message: m }) => {
+    const text = String(m?.text || '').trim();
+    if (!text || m.selectionId || text.startsWith(config.bot.prefix)) return undefined;
+    const person = `${m.chat}|${personKey(senderOf(m))}`;
+    const match = matchSuggestion(person, text);
+    if (!match) return undefined;
+    const args = match.split(/\s+/);
+    const job = metaCommand.execute(sock, m, args, { argsText: match, body: '', args });
+    Promise.resolve(job).catch((error) =>
+        m.reply(box('META AI', [`⚠️ ${error?.expose ? error.message : 'Something went wrong. Try .meta again.'}`])).catch(() => {}));
+    return false; // consumed: this message is now a .meta run
+};
+
+events.offTag(SUGGESTION_TAG); // hot-reload safe: one listener per event
+events.on('message', onSuggestionTap, { tag: SUGGESTION_TAG });
+events.on('message:self', onSuggestionTap, { tag: SUGGESTION_TAG });
 
 export default metaCommand;
