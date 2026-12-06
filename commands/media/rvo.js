@@ -1,68 +1,221 @@
-import { downloadMediaMessage, getContentType, normalizeMessageContent } from 'baileys'; // أو @aldy11/baileys
+// src/commands/tools/viewonce.js
+// Command: .vv (reply to a view-once message)
+// Description: Recovers view-once media (image, video, audio) and resends it.
 
-export const rvo = {
-    name: 'rvo',
-    aliases: ['readviewonce', 'viewonce', 'vv'],
-    category: 'media',
-    description: 'Reveal a view-once media.',
-    usage: '(reply to a view-once message)',
-    permission: 'vip',
+import {
+  downloadMediaMessage,
+  downloadContentFromMessage,
+  normalizeMessageContent
+} from 'baileys'; // Adjust package name if using raoltech/baileys
+import config from '../../config/config.js';
+import { child } from '../../core/logger.js';
+import { box } from '../../utils/formatter.js';
 
-    async execute(sock, message, args, ctx) {
-        if (!message.quoted) {
-            throw new Error('Reply to a view-once message with .rvo.');
-        }
+const log = child('viewonce');
+const panel = (title, lines) => box(title, lines);
 
-        // محاولة استخدام normalizeMessageContent للكشف بشكل موحد عن جميع أنواع الأغلفة
-        const quotedRaw = message.quoted.message || message.quoted.msg?.message || message.quoted;
-        const normalized = normalizeMessageContent(quotedRaw);
+// ============================================================
+// Helpers
+// ============================================================
+function getChatJid(message) {
+  return (
+    message?.key?.remoteJid ||
+    message?.chat ||
+    message?.from ||
+    message?.jid ||
+    message?.msg?.key?.remoteJid ||
+    null
+  );
+}
 
-        // التحقق من علامة viewOnce (بما في ذلك الحالة التي تظهر فيها كـ stub)
-        const isVO = 
-            quotedRaw?.viewOnceMessage ||
-            quotedRaw?.viewOnceMessageV2 ||
-            quotedRaw?.viewOnceMessageV2Extension ||
-            normalized?.imageMessage?.viewOnce ||
-            normalized?.videoMessage?.viewOnce ||
-            normalized?.audioMessage?.viewOnce;
+function unwrapViewOnce(message) {
+  let cur = message;
+  let viewOnce = false;
 
-        if (!isVO) {
-            // التحقق من stub (عندما لا يقوم واتساب بتوزيع الوسائط على هذا الجهاز)
-            if (message.quoted?.messageStubParameters?.includes('view_once_unavailable')) {
-                throw new Error('View-once is unavailable for this bot device. Switch to an Android-companion Baileys fork.');
-            }
-            throw new Error('That message is not view-once.');
-        }
-
-        const innerMsg = normalized || quotedRaw.viewOnceMessageV2?.message || quotedRaw.viewOnceMessage?.message || quotedRaw;
-        const messageType = getContentType(innerMsg);
-        const supportedTypes = ['imageMessage', 'videoMessage', 'audioMessage'];
-
-        if (!supportedTypes.includes(messageType)) {
-            throw new Error(`Unsupported view-once type: ${messageType}`);
-        }
-
-        const fullMessage = { ...message.quoted, message: innerMsg };
-
-        let buffer;
-        try {
-            buffer = await downloadMediaMessage(fullMessage, 'buffer', {}, {
-                logger: sock.logger,
-                reuploadRequest: sock.updateMediaMessage
-            });
-            if (!buffer || buffer.length === 0) throw new Error('Empty buffer.');
-        } catch (err) {
-            throw new Error(`Decrypt failed: ${err.message}. The media may have expired or been opened elsewhere.`);
-        }
-
-        const media = innerMsg[messageType];
-        let payload;
-        if (messageType === 'imageMessage') payload = { image: buffer, mimetype: media.mimetype || 'image/jpeg', caption: media.caption || '' };
-        else if (messageType === 'videoMessage') payload = { video: buffer, mimetype: media.mimetype || 'video/mp4', caption: media.caption || '' };
-        else if (messageType === 'audioMessage') payload = { audio: buffer, mimetype: media.mimetype || 'audio/ogg; codecs=opus', ptt: media.ptt || false };
-
-        await sock.sendMessage(message.chat || message.key?.remoteJid, payload, { quoted: message.raw || message.msg });
+  for (let i = 0; i < 6 && cur; i++) {
+    const vo =
+      cur.viewOnceMessage ||
+      cur.viewOnceMessageV2 ||
+      cur.viewOnceMessageV2Extension;
+    if (vo?.message) {
+      viewOnce = true;
+      cur = vo.message;
+      continue;
     }
-};
+    const wrap = cur.ephemeralMessage || cur.documentWithCaptionMessage;
+    if (wrap?.message) {
+      cur = wrap.message;
+      continue;
+    }
+    break;
+  }
 
-export default [rvo];
+  const type = cur?.imageMessage
+    ? 'image'
+    : cur?.videoMessage
+      ? 'video'
+      : cur?.audioMessage
+        ? 'audio'
+        : null;
+
+  const media = type ? cur[`${type}Message`] : null;
+  if (media?.viewOnce) viewOnce = true;
+
+  return { cur, type, media, viewOnce };
+}
+
+async function safeReply(sock, message, chatJid, text) {
+  try {
+    if (typeof message?.reply === 'function') return await message.reply(text);
+    if (chatJid) return await sock.sendMessage(chatJid, { text }, { quoted: message });
+  } catch (err) {
+    log.error({ err: err.message }, 'safeReply failed');
+  }
+}
+
+// ============================================================
+// Command
+// ============================================================
+export default {
+  name: 'vv',
+  aliases: ['vo', 'viewonce', 'viewmedia', 'rvo'],
+  category: 'tools',
+  description: 'Recovers view-once media (image, video, audio) and resends it.',
+  usage: '(reply to a view-once message)',
+  permission: 'vip',
+  cooldown: 5,
+
+  async execute(sock, message, args, ctx) {
+    const chatJid = getChatJid(message);
+    if (!chatJid) return;
+
+    const notes = [];
+
+    try {
+      const ownMsg = normalizeMessageContent(message.message) || message.message || {};
+      const contextInfo =
+        Object.values(ownMsg).find(
+          (v) => v && typeof v === 'object' && v.contextInfo?.stanzaId
+        )?.contextInfo || message.msg?.contextInfo;
+
+      if (!contextInfo?.stanzaId) {
+        return safeReply(sock, message, chatJid, panel('VIEW ONCE', [
+          '❌ Reply to a view-once image, video, or voice note with `.vv`'
+        ]));
+      }
+
+      const key = {
+        remoteJid: chatJid,
+        id: contextInfo.stanzaId,
+        ...(contextInfo.participant ? { participant: contextInfo.participant } : {}),
+        ...(message.key?.remoteJidAlt ? { remoteJidAlt: message.key.remoteJidAlt } : {})
+      };
+
+      // Try to get stored original if the bot's store supports it
+      const storedOriginal =
+        typeof global.getStoredWAMessage === 'function'
+          ? global.getStoredWAMessage(key)
+          : null;
+
+      const sources = [
+        ['original copy', storedOriginal],
+        ['quoted copy', contextInfo.quotedMessage || message.quoted?.message]
+      ].filter(([, msg]) => Boolean(msg));
+
+      if (!sources.length) {
+        return safeReply(sock, message, chatJid, panel('VIEW ONCE', [
+          '❌ No copy of this message found in bot memory (likely sent before the bot started).'
+        ]));
+      }
+
+      let buffer = null;
+      let found = null;
+
+      for (const [label, source] of sources) {
+        const u = unwrapViewOnce(source);
+        if (!u.type || !u.media) {
+          notes.push(`${label}: No media found`);
+          continue;
+        }
+
+        notes.push(
+          `${label}: ${u.type}${u.viewOnce ? ' (view-once)' : ''}, mediaKey ${u.media.mediaKey ? 'yes' : 'NO'}, directPath ${u.media.directPath ? 'yes' : 'NO'}`
+        );
+
+        try {
+          buffer = await downloadMediaMessage(
+            { key, message: u.cur },
+            'buffer',
+            {},
+            {
+              logger: sock.logger,
+              reuploadRequest: (msg) => sock.updateMediaMessage(msg)
+            }
+          );
+        } catch (e1) {
+          notes.push(`${label} downloadMediaMessage error: ${e1?.message || e1}`);
+          try {
+            const stream = await downloadContentFromMessage(u.media, u.type);
+            const chunks = [];
+            for await (const chunk of stream) chunks.push(chunk);
+            buffer = Buffer.concat(chunks);
+          } catch (e2) {
+            notes.push(`${label} fallback error: ${e2?.message || e2}`);
+            buffer = null;
+          }
+        }
+
+        if (Buffer.isBuffer(buffer) && buffer.length > 0) {
+          found = u;
+          break;
+        }
+        buffer = null;
+      }
+
+      if (!found || !buffer) {
+        throw new Error('Failed to download media');
+      }
+
+      const caption = found.media.caption || '';
+
+      if (found.type === 'image') {
+        await sock.sendMessage(
+          chatJid,
+          { image: buffer, caption, mimetype: found.media.mimetype || 'image/jpeg' },
+          { quoted: message.raw || message }
+        );
+      } else if (found.type === 'video') {
+        await sock.sendMessage(
+          chatJid,
+          { video: buffer, caption, mimetype: found.media.mimetype || 'video/mp4' },
+          { quoted: message.raw || message }
+        );
+      } else {
+        await sock.sendMessage(
+          chatJid,
+          {
+            audio: buffer,
+            mimetype: found.media.mimetype || 'audio/ogg; codecs=opus',
+            ptt: Boolean(found.media.ptt)
+          },
+          { quoted: message.raw || message }
+        );
+      }
+    } catch (error) {
+      log.error({ err: error.message }, 'View-once recovery failed');
+      await safeReply(
+        sock,
+        message,
+        chatJid,
+        panel('VIEW ONCE', [
+          `❌ Failed to recover media: ${error?.message || error}`,
+          '',
+          '🔎 Details:',
+          ...(notes.length ? notes : ['(none)']),
+          '',
+          '💡 Reply to the message before opening it on your phone.'
+        ])
+      );
+    }
+  }
+};
