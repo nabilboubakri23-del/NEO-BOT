@@ -1,5 +1,5 @@
 // src/commands/media/rvo.js
-import { downloadMediaMessage, getContentType } from '@whiskeysockets/baileys';
+import { downloadMediaMessage, getContentType } from 'baileys';
 import { child } from '../../core/logger.js';
 import { box } from '../../utils/formatter.js';
 
