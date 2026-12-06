@@ -16,7 +16,10 @@ const formatCode = (code) => (code?.length === 8 ? `${code.slice(0, 4)}-${code.s
 export const requestPairing = async (sock, phoneNumber) => {
     log.info({ phone: mask(phoneNumber) }, 'Requesting pairing code.');
     try {
-        const code = formatCode(await sock.requestPairingCode(phoneNumber));
+        const code = formatCode(await Promise.race([
+            sock.requestPairingCode(phoneNumber),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('WhatsApp did not answer the pairing request within 45 seconds')), 45_000).unref?.())
+        ]));
         log.info('Pairing code generated.'); // the code itself is never logged
 
         if (authentication.hasTerminal) {
@@ -34,7 +37,7 @@ export const requestPairing = async (sock, phoneNumber) => {
         return true;
     } catch (error) {
         log.error(`Pairing request failed: ${describeError(error)}`);
-        authentication.update({ state: 'error', error: 'Pairing request failed. Check the number and try again.' });
+        authentication.update({ state: 'error', error: `Pairing request failed: ${describeError(error)}. Check the number and try again.` });
         return false;
     }
 };
