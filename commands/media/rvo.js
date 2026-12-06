@@ -28,6 +28,37 @@ function getChatJid(message) {
   );
 }
 
+// استخراج contextInfo بشكل آمن ليتوافق مع جميع أشكال رسائل البوت
+function extractContextInfo(message) {
+  // 1. من البنية الخام (message.message)
+  const rawMsg = message?.message || message?.msg?.message || {};
+  const normalized = normalizeMessageContent(rawMsg) || {};
+  
+  let ctx = Object.values(normalized).find(
+    (v) => v && typeof v === 'object' && v.contextInfo?.stanzaId
+  )?.contextInfo;
+
+  // 2. من message.msg
+  if (!ctx?.stanzaId && message?.msg?.contextInfo) {
+    ctx = message.msg.contextInfo;
+  }
+
+  // 3. من message.quoted (البنية الشائعة في النيو بوت)
+  if (!ctx?.stanzaId && message?.quoted) {
+    const q = message.quoted;
+    // بعض المكتبات تخزن الـ stanzaId مباشرة في m.quoted
+    if (q.id || q.key?.id) {
+      ctx = {
+        stanzaId: q.id || q.key?.id,
+        participant: q.sender || q.key?.participant,
+        quotedMessage: q.message || q.msg?.message
+      };
+    }
+  }
+
+  return ctx || null;
+}
+
 function unwrapViewOnce(message) {
   let cur = message;
   let viewOnce = false;
@@ -92,11 +123,15 @@ export default {
     const notes = [];
 
     try {
-      const ownMsg = normalizeMessageContent(message.message) || message.message || {};
-      const contextInfo =
-        Object.values(ownMsg).find(
-          (v) => v && typeof v === 'object' && v.contextInfo?.stanzaId
-        )?.contextInfo || message.msg?.contextInfo;
+      const contextInfo = extractContextInfo(message);
+
+      // طباعة للتشخيص في السيرفر
+      log.info({ 
+        hasCtx: !!contextInfo, 
+        stanzaId: contextInfo?.stanzaId,
+        hasQuoted: !!message.quoted,
+        hasMsg: !!message.msg
+      }, 'Context check for view-once');
 
       if (!contextInfo?.stanzaId) {
         return safeReply(sock, message, chatJid, panel('VIEW ONCE', [
@@ -111,15 +146,15 @@ export default {
         ...(message.key?.remoteJidAlt ? { remoteJidAlt: message.key.remoteJidAlt } : {})
       };
 
-      // Try to get stored original if the bot's store supports it
       const storedOriginal =
         typeof global.getStoredWAMessage === 'function'
           ? global.getStoredWAMessage(key)
           : null;
 
+      // توسيع نطاق المصادر لتشمل m.quoted مباشرة
       const sources = [
         ['original copy', storedOriginal],
-        ['quoted copy', contextInfo.quotedMessage || message.quoted?.message]
+        ['quoted copy', contextInfo.quotedMessage || message.quoted?.message || message.msg?.message]
       ].filter(([, msg]) => Boolean(msg));
 
       if (!sources.length) {
