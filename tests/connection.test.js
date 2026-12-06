@@ -65,12 +65,17 @@ test('resolveWhatsAppVersion falls back to the Baileys constant, then to the dis
     });
 });
 
-test('resolveWhatsAppVersion never returns the stale bundled default', async () => {
+test('resolveWhatsAppVersion falls back to the embedded last-known-good version', async () => {
     await withTempCache(async (cachePath) => {
         const dead = async () => { throw new Error('offline'); };
         // The library silently returns its bundled default with isLatest: false on failure.
         const staleFallback = async () => ({ version: [2, 3000, 1035194821], isLatest: false });
-        assert.equal(await resolveWhatsAppVersion({ cachePath, fetchWa: staleFallback, fetchBaileys: dead }), null);
-        assert.equal(await resolveWhatsAppVersion({ cachePath, fetchWa: dead, fetchBaileys: dead }), null);
+        const fromStale = await resolveWhatsAppVersion({ cachePath, fetchWa: staleFallback, fetchBaileys: dead });
+        assert.equal(fromStale.source, 'embedded');
+        // The stale library default is still never used.
+        assert.notDeepEqual(fromStale.version, [2, 3000, 1035194821]);
+        const fromDead = await resolveWhatsAppVersion({ cachePath, fetchWa: dead, fetchBaileys: dead });
+        assert.equal(fromDead.source, 'embedded');
+        assert.deepEqual(fromDead.version, fromStale.version);
     });
 });
