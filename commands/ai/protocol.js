@@ -1,6 +1,6 @@
 // commands/ai/protocol.js
-// Professional protocol reverse-engineering command.
-// Uses systems/protocol/* for deep analysis, AIRich detection, and robust reconstruction.
+// Professional protocol command – exact payload reconstruction + optional AI explanation.
+// Combines Nour-style relayMessage generation with NEO's AIRich / analysis system.
 
 import { AIRich } from 'baileys';
 import { isAiEnabled } from '../../systems/ai/aiClient.js';
@@ -14,6 +14,11 @@ import {
     looksLikeConfirmation
 } from '../../systems/protocol/analyzer.js';
 import {
+    extractPayload,
+    buildRelayCode,
+    patchPayloadForLive
+} from '../../systems/protocol/payload.js';
+import {
     buildPrompt,
     reconstructWithAI,
     enhanceForConfirmation
@@ -21,166 +26,160 @@ import {
 import { UsageError, UserError } from '../../utils/errors.js';
 import { box } from '../../utils/formatter.js';
 
-const MAX_JSON_CHARS = 13000;
+const MAX_JSON_CHARS = 12000;
 
 const command = {
     name: 'protocol',
     aliases: ['بروتوكول', 'proto', 'استخرج', 'protocolo'],
     category: 'ai',
     description:
-        'تحليل أي رسالة واتساب مقتبسة وإعادة بناء كود Baileys المحتمل (يدعم AIRich، Interactive، Native Flow، وكل الأنواع المغلفة).',
-    usage: 'Reply to a message → .protocol [تعليمات إضافية]',
+        'استخراج بروتوكول أي رسالة مقتبسة وإعادة بناء كود relayMessage جاهز للتشغيل + شرح ذكي (يدعم AIRich و Interactive و كل الأنواع).',
+    usage: 'Reply to a message → .protocol [تعليمات] | .protocol live',
     examples: [
         '.protocol',
+        '.protocol live',
         '.protocol استخدم AIRich',
-        '.بروتوكول أظهر فقط الجزء التفاعلي',
-        '.protocol relayMessage'
+        '.بروتوكول'
     ],
     permission: 'public',
     enabled: true,
-    cooldown: 16,
+    cooldown: 12,
 
     async execute(sock, message, args, ctx) {
-        if (!isAiEnabled()) {
-            throw new UserError('الذكاء الاصطناعي غير مفعّل. اضبط GROQ_API_KEY أو AI_API_KEY على السيرفر.');
-        }
-
         const quote = findQuoted(message);
         if (!quote?.message) {
             throw new UsageError('يجب الرد مباشرة على الرسالة المستهدفة ثم كتابة .protocol');
         }
 
-        // ── Analysis ───────────────────────────────────────────────────────
+        const instruction = String(ctx?.argsText || args.join(' ') || '').trim();
+        const wantLive = /\blive\b/i.test(instruction) || args.map(String).some((a) => a.toLowerCase() === 'live');
+
+        // ── 1. Exact payload reconstruction (primary path) ─────────────────
+        const payload = extractPayload(quote.message);
+        if (!payload) {
+            throw new UsageError('تعذر استخراج بنية البروتوكول من الرسالة المقتبسة.');
+        }
+
         const unwrapped = deepUnwrap(quote.message);
         const visibleText =
-            (quote.text && String(quote.text).trim()) ||
-            extractVisibleText(quote.message);
-
+            (quote.text && String(quote.text).trim()) || extractVisibleText(quote.message);
         const isConfirmation = looksLikeConfirmation(visibleText);
-
-        let protocolJson = JSON.stringify(sanitizeForAI(quote.message), null, 0);
-
-        if (protocolJson.length > MAX_JSON_CHARS) {
-            // Aggressive second pass
-            const shrink = (obj, depth = 0) => {
-                if (!obj || typeof obj !== 'object' || depth > 10) return obj;
-                if (Array.isArray(obj)) return obj.slice(0, 12).map((x) => shrink(x, depth + 1));
-                const o = {};
-                for (const [k, v] of Object.entries(obj)) {
-                    if (['messageContextInfo', 'deviceListMetadata', 'recipientKeyHash'].includes(k)) continue;
-                    o[k] = shrink(v, depth + 1);
-                }
-                return o;
-            };
-            protocolJson = JSON.stringify(shrink(sanitizeForAI(quote.message)), null, 0).slice(
-                0,
-                MAX_JSON_CHARS
-            );
-        }
-
-        if (!visibleText && protocolJson.length < 40) {
-            throw new UsageError('الرسالة المقتبسة لا تحتوي على بيانات بروتوكول قابلة للقراءة.');
-        }
-
         const summary = buildSummary(unwrapped);
 
-        // Author identity (privacy-safe)
-        let authorInfo = '';
-        if (quote.sender || quote.participantAlt) {
+        // Generate exact runnable code
+        let exactCode = buildRelayCode(payload);
+
+        // Optional live replay
+        if (wantLive) {
             try {
-                const author = await resolveIdentity(sock, {
-                    jid: quote.sender,
-                    participantAlt: quote.participantAlt
+                const patched = patchPayloadForLive(payload, message);
+                await sock.relayMessage(message.chat, patched, {
+                    messageId:
+                        typeof sock.generateMessageIDV2 === 'function'
+                            ? sock.generateMessageIDV2(message.chat)
+                            : undefined
                 });
-                if (author?.isResolved) {
-                    authorInfo = author.number
-                        ? 'مؤلف الرسالة المقتبسة: رقم هاتف معروف (لا تُظهره في الكود)'
-                        : 'مؤلف الرسالة المقتبسة: LID فقط';
-                }
-            } catch {
-                /* ignore */
-            }
-        }
-
-        const instruction = String(ctx?.argsText || args.join(' ') || '').trim();
-
-        const prompt = buildPrompt({
-            instruction,
-            summary,
-            visibleText,
-            protocolJson,
-            authorInfo
-        });
-
-        // ── AI reconstruction ──────────────────────────────────────────────
-        await sock.sendPresenceUpdate?.('composing', message.chat)?.catch(() => {});
-
-        let raw;
-        let parsed;
-        try {
-            const result = await reconstructWithAI(prompt);
-            raw = result.raw;
-            parsed = result.parsed;
-        } catch (err) {
-            console.error('[protocol] AI failed', {
-                type: summary.detectedType,
-                isRich: summary.isRich,
-                jsonLen: protocolJson.length,
-                hasText: Boolean(visibleText)
-            });
-            throw err;
-        }
-
-        if (!parsed || (!parsed.explanation && !parsed.code)) {
-            console.error('[protocol] parse failed', {
-                type: summary.detectedType,
-                isRich: summary.isRich,
-                jsonLen: protocolJson.length,
-                preview: String(raw || '').slice(0, 220)
-            });
-
-            // Friendlier diagnostic instead of the old generic error
-            const diag = [
-                `النوع المكتشف: ${summary.detectedType}`,
-                summary.isRich ? 'رسالة AIRich / richResponse' : null,
-                summary.isInteractive ? 'رسالة تفاعلية' : null,
-                `حجم البيانات المرسلة للنموذج: ${protocolJson.length} حرف`,
-                isConfirmation ? 'تبدو كرسالة تأكيد بعد عملية' : null,
-                '',
-                'جرّب مرة أخرى أو أضف تعليمات أوضح (مثلاً: "استخدم AIRich" أو "أظهر الأزرار فقط").'
-            ].filter((l) => l !== null);
-
-            throw new UserError(box('PROTOCOL', diag));
-        }
-
-        parsed = enhanceForConfirmation(parsed, isConfirmation);
-
-        // ── Reply ──────────────────────────────────────────────────────────
-        if (parsed.explanation) {
-            await sock.sendMessage(
-                message.chat,
-                { text: parsed.explanation },
-                { quoted: message.raw || message }
-            );
-        }
-
-        if (parsed.code) {
-            try {
-                await new AIRich(sock).addCode(parsed.code, parsed.language || 'javascript').send(message.chat);
-            } catch {
+                await sock.sendMessage(message.chat, {
+                    react: { text: '✨', key: message.key || message.raw?.key }
+                }).catch(() => {});
+            } catch (err) {
                 await sock.sendMessage(
                     message.chat,
-                    {
-                        text: '```' + (parsed.language || 'javascript') + '\n' + parsed.code + '\n```'
-                    },
+                    { text: box('PROTOCOL LIVE', [`فشل إعادة الإرسال: ${err?.message || err}`]) },
                     { quoted: message.raw || message }
                 );
             }
         }
 
-        if (parsed.notes?.length) {
+        // Send the exact code first (most valuable output)
+        try {
+            await new AIRich(sock).addCode(exactCode, 'javascript').send(message.chat);
+        } catch {
+            await sock.sendMessage(
+                message.chat,
+                { text: '```javascript\n' + exactCode + '\n```' },
+                { quoted: message.raw || message }
+            );
+        }
+
+        // Short status line
+        const statusLines = [
+            `النوع: *${summary.detectedType}*`,
+            summary.isRich ? 'AIRich / richResponse' : null,
+            summary.isInteractive ? 'Interactive / Native Flow' : null,
+            isConfirmation ? '⚠️ تبدو كرسالة تأكيد (العملية السابقة غير مرئية في البروتوكول)' : null,
+            wantLive ? 'تم طلب إعادة إرسال حية' : null
+        ].filter(Boolean);
+
+        if (statusLines.length) {
             await sock.sendMessage(message.chat, {
-                text: parsed.notes.map((n) => `• ${n}`).join('\n')
+                text: statusLines.join('\n')
+            });
+        }
+
+        // ── 2. Optional AI explanation (only if AI is enabled and user asked or complex) ──
+        const wantAI =
+            isAiEnabled() &&
+            (instruction.replace(/\blive\b/gi, '').trim().length > 0 ||
+                summary.isRich ||
+                summary.isInteractive ||
+                /شرح|explain|ai|فسر/i.test(instruction));
+
+        if (wantAI) {
+            try {
+                await sock.sendPresenceUpdate?.('composing', message.chat)?.catch(() => {});
+
+                let protocolJson = JSON.stringify(sanitizeForAI(quote.message), null, 0);
+                if (protocolJson.length > MAX_JSON_CHARS) {
+                    protocolJson = protocolJson.slice(0, MAX_JSON_CHARS);
+                }
+
+                let authorInfo = '';
+                if (quote.sender || quote.participantAlt) {
+                    try {
+                        const author = await resolveIdentity(sock, {
+                            jid: quote.sender,
+                            participantAlt: quote.participantAlt
+                        });
+                        if (author?.isResolved) {
+                            authorInfo = author.number
+                                ? 'مؤلف الرسالة: رقم معروف (لا تُظهره)'
+                                : 'مؤلف الرسالة: LID فقط';
+                        }
+                    } catch {}
+                }
+
+                const prompt = buildPrompt({
+                    instruction: instruction.replace(/\blive\b/gi, '').trim(),
+                    summary,
+                    visibleText,
+                    protocolJson,
+                    authorInfo
+                });
+
+                const { parsed } = await reconstructWithAI(prompt, { maxTokens: 2800 });
+                if (parsed) {
+                    const enhanced = enhanceForConfirmation(parsed, isConfirmation);
+                    if (enhanced.explanation) {
+                        await sock.sendMessage(
+                            message.chat,
+                            { text: enhanced.explanation },
+                            { quoted: message.raw || message }
+                        );
+                    }
+                    if (enhanced.notes?.length) {
+                        await sock.sendMessage(message.chat, {
+                            text: enhanced.notes.map((n) => `• ${n}`).join('\n')
+                        });
+                    }
+                }
+            } catch (err) {
+                // AI is optional – never fail the whole command because of it
+                console.error('[protocol] AI explanation failed', err?.message);
+            }
+        } else if (isConfirmation) {
+            await sock.sendMessage(message.chat, {
+                text: '• هذه الرسالة تبدو مجرد تأكيد بعد عملية. البروتوكول يرى الرسالة النهائية فقط ولا يستطيع استخراج استدعاءات الـ API التي سبقتها.'
             });
         }
     },
