@@ -143,7 +143,8 @@ const command = {
                         'القائمة: .protocol airich'
                     ])
                 );
-            }\n
+            }
+
             if (action === 'status' || action === 'stat') {
                 const on = await isAirichWatchEnabled();
                 const count = listAirich(50).length;
