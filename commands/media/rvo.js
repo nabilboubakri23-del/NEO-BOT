@@ -1,72 +1,43 @@
 // src/commands/media/rvo.js
-// Command: .rvo (reply to a view-once message)
-// Description: Decrypts and re-sends view-once media (Image, Video, Audio, Sticker, Document).
-// Permission: vip or higher
-
-import { downloadMedia, findMedia } from '../../utils/media.js';
-import { UsageError } from '../../utils/errors.js';
+import { downloadMediaMessage, getContentType } from '@whiskeysockets/baileys';
 import { child } from '../../core/logger.js';
 import { box } from '../../utils/formatter.js';
 
 const log = child('rvo');
 const panel = (title, lines) => box(title, lines);
 
-// ============================================================
-// View-Once Detection
-// ============================================================
-const isViewOnce = (message) => {
-    const content = message.quoted?.message || message?.msg?.message || {};
-    
-    // Check direct wrappers
-    if (
-        content.viewOnceMessage || 
-        content.viewOnceMessageV2 || 
-        content.viewOnceMessageV2Extension
-    ) return true;
+// تفكيك غلاف العرض لمرة واحدة واستخراج الرسالة الفعلية
+function unwrapViewOnce(rawMsg) {
+    if (!rawMsg) return null;
+    // النوع V2 و V2Extension لهما الأولوية
+    const inner =
+        rawMsg.viewOnceMessageV2Extension?.message ||
+        rawMsg.viewOnceMessageV2?.message ||
+        rawMsg.viewOnceMessage?.message ||
+        rawMsg;
+    return inner;
+}
 
-    // Check inner wrappers (ephemeral)
-    const inner = content.ephemeralMessage?.message || content;
-    
-    // Check if any media type has viewOnce flag
-    return Boolean(
-        inner.viewOnceMessage || 
-        inner.viewOnceMessageV2 || 
-        inner.viewOnceMessageV2Extension ||
-        ['imageMessage', 'videoMessage', 'audioMessage'].some((t) => inner[t]?.viewOnce)
-    );
-};
-
-// ============================================================
-// Payload Builder (Supports all media types)
-// ============================================================
-export const buildPayload = (media, buffer) => {
-    const base = { mimetype: media.mimetype };
-    
-    switch (media.kind) {
-        case 'image':
-            return { ...base, image: buffer, mimetype: media.mimetype || 'image/jpeg' };
-        case 'video':
-            return { ...base, video: buffer, mimetype: media.mimetype || 'video/mp4', gifPlayback: media.gifPlayback || false };
-        case 'audio':
-            return { ...base, audio: buffer, mimetype: media.mimetype || 'audio/ogg; codecs=opus', ptt: media.ptt || false };
-        case 'sticker':
-            return { sticker: buffer, mimetype: media.mimetype || 'image/webp' };
-        case 'document':
-            return { 
-                ...base, 
-                document: buffer, 
-                mimetype: media.mimetype || 'application/octet-stream',
-                fileName: media.fileName || 'document.file',
-                caption: media.caption || ''
-            };
-        default:
-            throw new UsageError(`Unsupported media type: ${media.kind}`);
+function buildPayloadFromType(type, buffer, innerMsg) {
+    const media = innerMsg[type];
+    if (type === 'imageMessage') {
+        return { image: buffer, mimetype: media.mimetype || 'image/jpeg', caption: media.caption || '' };
     }
-};
+    if (type === 'videoMessage') {
+        return { video: buffer, mimetype: media.mimetype || 'video/mp4', caption: media.caption || '', gifPlayback: media.gifPlayback || false };
+    }
+    if (type === 'audioMessage') {
+        return { audio: buffer, mimetype: media.mimetype || 'audio/ogg; codecs=opus', ptt: media.ptt || false };
+    }
+    if (type === 'stickerMessage') {
+        return { sticker: buffer };
+    }
+    if (type === 'documentMessage') {
+        return { document: buffer, mimetype: media.mimetype, fileName: media.fileName || 'document.file', caption: media.caption || '' };
+    }
+    throw new Error(`Unsupported media type: ${type}`);
+}
 
-// ============================================================
-// Command Definition
-// ============================================================
 export const rvo = {
     name: 'rvo',
     aliases: ['readviewonce', 'viewonce', 'vv'],
@@ -77,53 +48,71 @@ export const rvo = {
     cooldown: 5,
 
     async execute(sock, message, args, ctx) {
-        // 1) Ensure it's a reply
+        // 1. يجب أن يكون رداً على رسالة
         if (!message.quoted) {
-            throw new UsageError('Reply to a view-once message with .rvo.');
+            throw new Error('Reply to a view-once message with .rvo.');
         }
 
-        // 2) Ensure it's actually view-once
-        if (!isViewOnce(message)) {
-            throw new UsageError('That message is not view-once.');
-        }
-
-        // 3) Find the media (Image, Video, Audio, Sticker, Document)
-        // Note: findMedia should be robust enough to extract from wrappers
-        const media = findMedia({ raw: null, quoted: message.quoted }, ['image', 'video', 'audio', 'sticker', 'document']);
+        // 2. الحصول على محتوى الرسالة المقتبسة (تحتاج إلى التكيف مع الهيكل الفعلي للرسالة في البوت الخاص بك)
+        const quotedRaw = message.quoted.message || message.quoted.msg?.message || message.quoted;
         
-        if (!media) {
-            throw new UsageError('Could not find any valid media in the view-once message.');
+        // 3. التحقق من أنها عرض لمرة واحدة وتفكيك الغلاف
+        const isVO = quotedRaw.viewOnceMessage || quotedRaw.viewOnceMessageV2 || quotedRaw.viewOnceMessageV2Extension;
+        if (!isVO) {
+            throw new Error('That message is not view-once.');
         }
 
-        // 4) Download and Decrypt (Force Decryption)
+        const innerMsg = unwrapViewOnce(quotedRaw);
+        if (!innerMsg) {
+            throw new Error('Failed to unwrap view-once message.');
+        }
+
+        // 4. الحصول على نوع الوسائط
+        const messageType = getContentType(innerMsg);
+        const supportedTypes = ['imageMessage', 'videoMessage', 'audioMessage', 'stickerMessage', 'documentMessage'];
+        if (!supportedTypes.includes(messageType)) {
+            throw new Error(`Unsupported view-once media type: ${messageType}`);
+        }
+
+        // 5. بناء كائن الرسالة الكامل الذي يحتاجه downloadMediaMessage
+        // ملاحظة: يجب استخدام الرسالة المقتبسة الأصلية كحامل، مع استبدال message بالمحتوى الداخلي
+        const fullMessage = {
+            ...message.quoted,
+            message: innerMsg
+        };
+
+        // 6. التنزيل وفك التشفير - هذه هي النقطة الأساسية
         let buffer;
         try {
-            // Some Baileys versions require explicit decryption options
-            buffer = await downloadMedia(sock, media, { force: true });
-            
-            if (!buffer || buffer.length === 0) {
-                throw new Error('Downloaded media buffer is empty (decryption likely failed).');
-            }
-        } catch (err) {
-            log.error({ err: err.message, kind: media.kind }, 'Failed to download/decrypt view-once media');
-            throw new UsageError(`Failed to decrypt media: ${err.message}. The message might be too old or corrupted.`);
-        }
-
-        // 5) Send as normal message (Not View Once)
-        const payload = buildPayload(media, buffer);
-        
-        try {
-            await sock.sendMessage(
-                message.chat || message.key?.remoteJid, 
-                payload, 
-                { quoted: message.raw || message.msg }
+            buffer = await downloadMediaMessage(
+                fullMessage,
+                'buffer',
+                {},
+                {
+                    logger: sock.logger,
+                    // آلية إعادة الطلب الأساسية: عند انتهاء صلاحية الوسائط، اطلب من المرسل إعادة الرفع تلقائياً
+                    reuploadRequest: sock.updateMediaMessage
+                }
             );
             
-            log.info({ kind: media.kind, size: buffer.length }, 'View-once media revealed successfully');
+            if (!buffer || buffer.length === 0) {
+                throw new Error('Decrypted buffer is empty.');
+            }
         } catch (err) {
-            log.error({ err: err.message }, 'Failed to send revealed media');
-            throw new UsageError(`Failed to send media: ${err.message}`);
+            log.error({ err: err.message, messageType }, 'Download/decrypt failed');
+            throw new Error(`Decrypt failed: ${err.message}. The media may be too old or was opened on the sender\'s phone.`);
         }
+
+        // 7. الإرسال كرسالة عادية (إزالة علامة viewOnce)
+        const payload = buildPayloadFromType(messageType, buffer, innerMsg);
+        
+        await sock.sendMessage(
+            message.chat || message.key?.remoteJid,
+            payload,
+            { quoted: message.raw || message.msg }
+        );
+
+        log.info({ type: messageType, size: buffer.length }, 'View-once media revealed');
     }
 };
 
