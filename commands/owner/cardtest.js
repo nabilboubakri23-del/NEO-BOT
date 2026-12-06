@@ -1,35 +1,39 @@
 // commands/owner/cardtest.js
-// Diagnostic command: .cardtest
-// Sends labeled candidate variants of the "per-viewer profile picture card"
-// (SAAD BOT style: round avatar + blue tick + "View details") so the owner can
-// see on a real phone which message structure makes the client substitute the
-// VIEWER's own profile picture. Owner-only, research tool - delete after use.
+// Diagnostic command V2: .cardtest
+// V1 results (09:07): quote-of-contact renders the CONTACT's avatar (vcard waid=0 -> gray
+// placeholder) in a dedicated stub slot; participant 0@s.whatsapp.net renders the native
+// verified "WhatsApp" author + tick; fromMe renders "You"; bare orderMessage renders a
+// "View details" button. None showed the viewer's own picture.
+// V2 tests how the client can be made to resolve the avatar slot to the LOCAL account.
+// Owner-only research tool - delete after use.
 
 import config from '../../config/config.js';
 import { child } from '../../core/logger.js';
 
 const log = child('cardtest');
-const P = config.bot.prefix;
-
 const WA_SYS = '0@s.whatsapp.net';
-const fakeId = (n) => '3EB0CARDTEST' + n + Date.now().toString(16).toUpperCase();
+const fakeId = (n) => '3EB0CARDV2' + n + Date.now().toString(16).toUpperCase();
 
-const VCARD = [
-    'BEGIN:VCARD',
-    'VERSION:3.0',
-    'FN:SAAD BOT',
-    'TEL;type=CELL;waid=0:0',
-    'END:VCARD',
-].join('\n');
+const vcard = (name, telLine) =>
+    ['BEGIN:VCARD', 'VERSION:3.0', `FN:${name}`, ...(telLine ? [telLine] : []), 'END:VCARD'].join('\n');
 
-const quotedContact = {
-    contactMessage: { displayName: 'SAAD BOT 🌺', vcard: VCARD },
+const quotedOrder = {
+    orderMessage: {
+        orderId: 'V2ORDER',
+        itemCount: 1,
+        status: 1,
+        surface: 1,
+        orderTitle: 'SAAD BOT 🌺',
+        message: 'quoted order',
+    },
 };
 
-const quotedProduct = {
-    productMessage: {
-        product: { productId: 'CARDTEST1', title: 'SAAD BOT 🌺', description: 'View details' },
-        body: 'SAAD BOT - SERVER STATUS',
+const quotedPtt = {
+    audioMessage: {
+        url: '',
+        mimetype: 'audio/ogg; codecs=opus',
+        ptt: true,
+        seconds: 3,
     },
 };
 
@@ -37,7 +41,7 @@ export default {
     name: 'cardtest',
     aliases: ['ct'],
     category: 'owner',
-    description: 'Diagnostic: per-viewer profile card candidates (SAAD BOT style).',
+    description: 'Diagnostic V2: per-viewer avatar resolution candidates.',
     usage: '',
     permission: 'owner',
 
@@ -50,112 +54,110 @@ export default {
             message?.key?.remoteJid || message?.chat || message?.from || message?.jid || null;
         if (!chat) return message.reply('No chat JID found.');
 
+        const senderNum =
+            message.senderNumber ||
+            String(message.sender || '').replace(/@.*/, '').split(':')[0] ||
+            '0';
+
         const results = [];
         const send = async (label, fn) => {
             try {
                 await fn();
                 results.push(`${label}: sent`);
             } catch (e) {
-                log.warn({ err: e?.message, label }, 'cardtest variant failed');
+                log.warn({ err: e?.message, label }, 'cardtest v2 variant failed');
                 results.push(`${label}: FAILED (${e?.message || 'error'})`);
             }
         };
+        const quote = (key, msg) => sock.sendMessage(chat, { text: key.label }, { quoted: { key: key.key, message: msg } });
+        const k = (n, extra) => ({ remoteJid: chat, id: fakeId(n), ...extra });
 
-        // A. Product card, no image, businessOwnerJid = 0@s.whatsapp.net
-        await send('A product+ownerJid=0', () =>
-            sock.relayMessage(chat, {
-                productMessage: {
-                    product: { productId: 'CT-A', title: 'SAAD BOT 🌺', description: 'cardtest A' },
-                    businessOwnerJid: WA_SYS,
-                    body: 'A: product, no image, owner=0',
-                },
-            }, {})
+        // I. quoted ORDER, fromMe -> if the stub shows the customer avatar, customer = YOU
+        await send('I quote order fromMe', () =>
+            quote({ label: 'I: quoted order, fromMe', key: k('I', { fromMe: true }) }, quotedOrder)
         );
 
-        // B. Product card, no image, no businessOwnerJid
-        await send('B product bare', () =>
-            sock.relayMessage(chat, {
-                productMessage: {
-                    product: { productId: 'CT-B', title: 'SAAD BOT 🌺', description: 'cardtest B' },
-                    body: 'B: product, no image, no owner',
-                },
-            }, {})
+        // J. quoted ORDER, participant 0@s.whatsapp.net
+        await send('J quote order 0', () =>
+            quote(
+                { label: 'J: quoted order, 0@s.whatsapp.net', key: k('J', { fromMe: false, participant: WA_SYS }) },
+                quotedOrder
+            )
         );
 
-        // C. Order message, no thumbnail, sellerJid = 0@s.whatsapp.net
-        await send('C order sellerJid=0', () =>
-            sock.relayMessage(chat, {
-                orderMessage: {
-                    orderId: 'CT-C',
-                    itemCount: 1,
-                    status: 1,
-                    surface: 1,
-                    orderTitle: 'SAAD BOT 🌺',
-                    message: 'C: order, no thumb, seller=0',
-                    sellerJid: WA_SYS,
-                },
-            }, {})
+        // K. quoted VOICE NOTE, fromMe -> voice notes render the author avatar; author = YOU
+        await send('K quote ptt fromMe', () =>
+            quote({ label: 'K: quoted voice note, fromMe', key: k('K', { fromMe: true }) }, quotedPtt)
         );
 
-        // D. Order message, no thumbnail, no sellerJid
-        await send('D order bare', () =>
-            sock.relayMessage(chat, {
-                orderMessage: {
-                    orderId: 'CT-D',
-                    itemCount: 1,
-                    status: 1,
-                    surface: 1,
-                    orderTitle: 'SAAD BOT 🌺',
-                    message: 'D: order, no thumb, no seller',
-                },
-            }, {})
+        // L. quoted VOICE NOTE, participant 0@s.whatsapp.net
+        await send('L quote ptt 0', () =>
+            quote(
+                { label: 'L: quoted voice note, 0@s.whatsapp.net', key: k('L', { fromMe: false, participant: WA_SYS }) },
+                quotedPtt
+            )
         );
 
-        // E. Fake quote FROM THE VIEWER (fromMe:true) of a contact card
-        await send('E quote fromMe+contact', () =>
-            sock.sendMessage(chat, { text: 'E: quote fromMe + contact card' }, {
-                quoted: {
-                    key: { remoteJid: chat, fromMe: true, id: fakeId('E') },
-                    message: quotedContact,
+        // M. quoted CONTACT, vcard with FN only (no TEL/waid) -> fallback probe
+        await send('M quote contact noTel', () =>
+            quote(
+                {
+                    label: 'M: quoted contact, no number in vcard',
+                    key: k('M', { fromMe: false, participant: WA_SYS }),
                 },
-            })
+                { contactMessage: { displayName: 'SAAD BOT 🌺', vcard: vcard('SAAD BOT 🌺', null) } }
+            )
         );
 
-        // F. Fake quote from 0@s.whatsapp.net of a contact card
-        await send('F quote 0+contact', () =>
-            sock.sendMessage(chat, { text: 'F: quote 0@s.whatsapp.net + contact card' }, {
-                quoted: {
-                    key: { remoteJid: chat, fromMe: false, participant: WA_SYS, id: fakeId('F') },
-                    message: quotedContact,
+        // N. quoted CONTACT, waid = YOUR number (per-invoker control): everyone should see YOUR pic
+        await send('N quote contact waid=sender', () =>
+            quote(
+                {
+                    label: `N: quoted contact, waid=${senderNum} (should show sender pic to ALL)`,
+                    key: k('N', { fromMe: false, participant: WA_SYS }),
                 },
-            })
+                {
+                    contactMessage: {
+                        displayName: 'SAAD BOT 🌺',
+                        vcard: vcard('SAAD BOT 🌺', `TEL;type=CELL;waid=${senderNum}:+${senderNum}`),
+                    },
+                }
+            )
         );
 
-        // G. Fake quote FROM THE VIEWER (fromMe:true) of a product message
-        await send('G quote fromMe+product', () =>
-            sock.sendMessage(chat, { text: 'G: quote fromMe + product' }, {
-                quoted: {
-                    key: { remoteJid: chat, fromMe: true, id: fakeId('G') },
-                    message: quotedProduct,
+        // O. quoted CONTACT, waid = sender AND participant = sender (contact+author both sender)
+        await send('O quote contact sender+participant', () =>
+            quote(
+                {
+                    label: 'O: quoted contact waid=sender, participant=sender',
+                    key: k('O', { fromMe: false, participant: `${senderNum}@s.whatsapp.net` }),
                 },
-            })
+                {
+                    contactMessage: {
+                        displayName: 'SAAD BOT 🌺',
+                        vcard: vcard('SAAD BOT 🌺', `TEL;type=CELL;waid=${senderNum}:+${senderNum}`),
+                    },
+                }
+            )
         );
 
-        // H. Fake quote from 0@s.whatsapp.net of a product message
-        await send('H quote 0+product', () =>
-            sock.sendMessage(chat, { text: 'H: quote 0@s.whatsapp.net + product' }, {
-                quoted: {
-                    key: { remoteJid: chat, fromMe: false, participant: WA_SYS, id: fakeId('H') },
-                    message: quotedProduct,
+        // P. quoted CONTACT, vcard with waid = 0 AND explicit PHOTO absent, FN = viewer-independent,
+        //     but participant = the chat itself (group) - group-avatar fallback probe
+        await send('P quote contact participant=chat', () =>
+            quote(
+                {
+                    label: 'P: quoted contact, participant = this chat',
+                    key: k('P', { fromMe: false, participant: chat }),
                 },
-            })
+                { contactMessage: { displayName: 'SAAD BOT 🌺', vcard: vcard('SAAD BOT 🌺', 'TEL;type=CELL;waid=0:0') } }
+            )
         );
 
         return message.reply(
             [
-                'CARDTEST sent 8 variants (A-H).',
-                'Open this chat from TWO different numbers and compare.',
-                'The variant whose avatar shows EACH viewer their own profile picture is the SAAD BOT mechanism.',
+                'CARDTEST V2 sent 8 variants (I-P).',
+                'Open from TWO numbers and compare avatar slots.',
+                'Report which letter shows EACH viewer their own profile picture, or the closest.',
                 '',
                 ...results,
             ].join('\n')
