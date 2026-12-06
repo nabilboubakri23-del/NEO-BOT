@@ -93,6 +93,8 @@ export default {
             { messageId, forceFakeQ: true }
         );
 
-        await safeReact(sock, message, chat);
+        // The status card is the user-visible response; do not hold the chat's message queue
+        // while WhatsApp acknowledges this optional, secondary reaction.
+        void safeReact(sock, message, chat);
     }
 };

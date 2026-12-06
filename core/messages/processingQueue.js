@@ -1,24 +1,19 @@
-import { getSpeedMode } from '../../systems/performance/speedMode.js';
-
 /**
  * Bounded, per-chat FIFO message processing. Different chats can progress in parallel,
- * while messages from one chat remain strictly ordered. The speed mode only changes
- * inbound processing concurrency; outgoing traffic remains governed by anti-ban.
+ * while messages from one chat remain strictly ordered. The worker limit is always on;
+ * outgoing traffic remains governed by anti-ban.
  */
 export class ChatProcessingQueue {
-    constructor({ normalConcurrency = 3, fastConcurrency = 8, isFast = () => false } = {}) {
-        if (!Number.isInteger(normalConcurrency) || normalConcurrency < 1) throw new TypeError('normalConcurrency must be a positive integer.');
-        if (!Number.isInteger(fastConcurrency) || fastConcurrency < normalConcurrency) throw new TypeError('fastConcurrency must be an integer at least as large as normalConcurrency.');
-        this.normalConcurrency = normalConcurrency;
-        this.fastConcurrency = fastConcurrency;
-        this.isFast = isFast;
+    constructor({ concurrency = 8 } = {}) {
+        if (!Number.isInteger(concurrency) || concurrency < 1) throw new TypeError('concurrency must be a positive integer.');
+        this.concurrency = concurrency;
         this.queues = new Map();
         this.runningChats = new Set();
         this.active = 0;
     }
 
     get limit() {
-        return this.isFast() ? this.fastConcurrency : this.normalConcurrency;
+        return this.concurrency;
     }
 
     get pending() {
@@ -72,8 +67,5 @@ export class ChatProcessingQueue {
     }
 }
 
-export const messageProcessingQueue = new ChatProcessingQueue({
-    normalConcurrency: 3,
-    fastConcurrency: 8,
-    isFast: getSpeedMode
-});
+export const DEFAULT_MESSAGE_CONCURRENCY = 8;
+export const messageProcessingQueue = new ChatProcessingQueue({ concurrency: DEFAULT_MESSAGE_CONCURRENCY });

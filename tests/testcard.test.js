@@ -29,6 +29,20 @@ test('.test asks for the fake quote even when .fakeq is off', async () => {
     assert.equal(calls[0].forceFakeQ, true);
 });
 
+test('.test finishes after the status card without waiting for the optional reaction', async () => {
+    const sock = fakeSock();
+    sock.relayMessage = async () => 'id';
+    let releaseReaction;
+    sock.sendMessage = () => new Promise((resolve) => { releaseReaction = resolve; });
+
+    const finished = await Promise.race([
+        card.execute(sock, msg()).then(() => true),
+        new Promise((resolve) => setTimeout(() => resolve(false), 50))
+    ]);
+    releaseReaction?.({});
+    assert.equal(finished, true);
+});
+
 test('applyFakeQRelay applies when forced, and not when off and not forced', () => {
     assert.equal(isFakeQEnabled(), false);
     const make = () => ({ interactiveMessage: { body: { text: 'x' }, contextInfo: { mentionedJid: [] } } });

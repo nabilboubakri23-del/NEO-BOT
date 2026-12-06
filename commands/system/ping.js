@@ -21,8 +21,8 @@ export default {
         const text = box(config.bot.name, [
             'PONG!',
             '',
-            `Response: ${Math.round(roundTrip)}ms`,
-            `Processing: ${Math.round(processing)}ms`,
+            `Send round-trip (safe queue + WhatsApp): ${Math.round(roundTrip)}ms`,
+            `Bot processing before send: ${Math.round(processing)}ms`,
             `Status: ${status}`
         ]);
 
