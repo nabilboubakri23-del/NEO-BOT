@@ -20,28 +20,37 @@ export function createSonicMessage(sock) {
     const response = structuredClone(loadTemplate());
     response.response_id = randomUUID();
 
-    const userId = String(sock?.user?.id || '').split(':')[0].split('@')[0];
-    // This field identifies the sender as a WhatsApp AI bot, not as a normal user JID.
-    const botJid = userId ? `${userId}@bot` : 'neo-bot@bot';
-
+    // Baileys' AIRich builder wraps richResponseMessage in botForwardedMessage.
+    // Sending richResponseMessage as a top-level field is silently ignored by WhatsApp.
     return {
-        richResponseMessage: {
-            submessages: [{
-                messageType: 2,
-                messageText: '🌀 لعبة سونيك داش — NEO-BOT'
-            }],
-            messageType: 1,
-            unifiedResponse: {
-                data: Buffer.from(JSON.stringify(response), 'utf8')
-            },
-            contextInfo: {
-                mentionedJid: [],
-                groupMentions: [],
-                statusAttributions: [],
-                forwardingScore: 1,
-                isForwarded: true,
-                forwardedAiBotMessageInfo: { botJid },
-                forwardOrigin: 4
+        messageContextInfo: {
+            deviceListMetadata: {},
+            deviceListMetadataVersion: 2,
+            botMetadata: {
+                richResponseSourcesMetadata: { sources: [] }
+            }
+        },
+        botForwardedMessage: {
+            message: {
+                richResponseMessage: {
+                    submessages: [{
+                        messageType: 2,
+                        messageText: '🌀 لعبة سونيك داش — NEO-BOT'
+                    }],
+                    messageType: 1,
+                    unifiedResponse: {
+                        data: Buffer.from(JSON.stringify(response), 'utf8')
+                    },
+                    contextInfo: {
+                        mentionedJid: [],
+                        groupMentions: [],
+                        statusAttributions: [],
+                        forwardingScore: 1,
+                        isForwarded: true,
+                        forwardedAiBotMessageInfo: { botJid: '0@bot' },
+                        forwardOrigin: 4
+                    }
+                }
             }
         }
     };
