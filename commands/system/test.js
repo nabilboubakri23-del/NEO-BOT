@@ -1,5 +1,5 @@
-// commands/system/card.js
-// .card: status card quoted from a verified contact stub.
+// commands/system/test.js
+// .test (alias .card): status card quoted from a verified contact stub.
 // Mechanism (confirmed on-device with .cardtest V1/V2): a quoted contactMessage whose vcard
 // has waid=<number> shows that number's real profile picture in the stub's avatar slot, and
 // participant 0@s.whatsapp.net renders the verified header. The picture is the one of the
@@ -40,12 +40,13 @@ export const buildCardQuote = (chat, number, name) => {
 };
 
 export default {
-    name: 'card',
-    aliases: ['statuscard'],
+    name: 'test',
+    aliases: ['card'],
     category: 'system',
     description: 'Status card with your profile picture (verified contact style).',
     usage: '',
     permission: 'public',
+    cooldown: 1,
 
     async execute(sock, message) {
         const chat = message?.chat || message?.key?.remoteJid;
@@ -54,16 +55,8 @@ export default {
         const number = digits(message.senderNumber || message.sender);
         const name = config.bot.name;
 
-        // Profile picture is optional: hidden or missing -> the stub shows the gray placeholder.
-        let picUrl = null;
-        if (number) {
-            try {
-                picUrl = (await sock.profilePictureUrl(`${number}@s.whatsapp.net`, 'image')) || null;
-            } catch {
-                picUrl = null;
-            }
-        }
-
+        // No network lookups here: the avatar slot is resolved by the WhatsApp client from the
+        // vcard waid, so a hidden or missing picture just shows the gray placeholder and nothing waits.
         const text = box(`${name} - SERVER STATUS`, [
             'Status: Online',
             `Requested by: @${number || 'unknown'}`
@@ -77,8 +70,7 @@ export default {
                 mediaType: 1,
                 renderLargerThumbnail: false,
                 showAdAttribution: false,
-                sourceUrl: config.bot.website,
-                ...(picUrl ? { thumbnailUrl: picUrl } : {})
+                sourceUrl: config.bot.website
             }
         };
 
