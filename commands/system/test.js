@@ -1,6 +1,8 @@
 // commands/system/test.js
 // .test / .تست / .بوت
-// Sends the inspected SAAD-style native-flow interactive message.
+// Sends the native-flow interactive message (each viewer sees their own picture) with NEO BOT info.
+// The fake quote (.fakeq) is always applied to this message, whatever the .fakeq switch says.
+import config from '../../config/config.js';
 
 function getChatJid(message) {
     return message?.chat
@@ -26,11 +28,27 @@ async function safeReact(sock, message, chat) {
     }
 }
 
+const formatUptime = (seconds) => {
+    const d = Math.floor(seconds / 86400);
+    const h = Math.floor((seconds % 86400) / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    return `${d ? `${d}d ` : ''}${h}h ${m}m`;
+};
+
+const botInfoText = () => [
+    `${config.bot.name} - SERVER STATUS`,
+    '',
+    `Version: ${config.bot.version}`,
+    `Prefix: ${config.bot.prefix}`,
+    `Uptime: ${formatUptime(process.uptime())}`,
+    `Status: online`
+].join('\n');
+
 export default {
     name: 'test',
     aliases: ['card', 'تست', 'بوت'],
     category: 'system',
-    description: 'Sends the SAAD-style native-flow status message.',
+    description: 'Sends the NEO BOT native-flow status message.',
     usage: '',
     permission: 'public',
     cooldown: 5,
@@ -48,13 +66,13 @@ export default {
             {
                 interactiveMessage: {
                     header: {
-                        title: '𝐒𝐀𝐀𝐃 𝐁𝐎𝐓 🌺'
+                        title: `${config.bot.name} 🌺`
                     },
                     body: {
-                        text: '𝐒𝐀𝐀𝐃 𝐁𝐎𝐓 - 𝐒𝐄𝐑𝐕𝐄𝐑 𝐒𝐓𝐀𝐓𝐔𝐒'
+                        text: botInfoText()
                     },
                     footer: {
-                        text: '𝐒𝐀𝐀𝐃 𝐁𝐎𝐓'
+                        text: config.bot.footer
                     },
                     nativeFlowMessage: {
                         buttons: [
@@ -72,7 +90,7 @@ export default {
                     }
                 }
             },
-            { messageId }
+            { messageId, forceFakeQ: true }
         );
 
         await safeReact(sock, message, chat);

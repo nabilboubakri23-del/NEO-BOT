@@ -240,14 +240,16 @@ export const applySendGovernor = (sock, governor) => {
     // Relayed messages (menus, buttons, lists, carousels, sound stickers) skip sendMessage, so they get the
     // fake quote here. Reactions, protocol messages, stamps and edits are left exactly as they are.
     if (relay) {
-        sock.relayMessage = (jid, msg, opts) => {
-            if (!isFakeQEnabled() || isSkippedChat(jid) || !quotableRelayTarget(msg)) {
+        sock.relayMessage = (jid, msg, rawOpts) => {
+            // forceFakeQ: a command can ask for the fake quote even when .fakeq is off (e.g. .test).
+            const { forceFakeQ = false, ...opts } = rawOpts || {};
+            if ((!isFakeQEnabled() && !forceFakeQ) || isSkippedChat(jid) || !quotableRelayTarget(msg)) {
                 return governor.run(jid, null, () => relay(jid, msg, opts));
             }
             const ctx = relayContext(msg);
             return chained(jid, () => buildRelayCard(sock, jid, ctx)).then((card) => {
                 try {
-                    applyFakeQRelay(msg, card);
+                    applyFakeQRelay(msg, card, { force: forceFakeQ });
                 } catch {
                     /* send it unquoted rather than lose it */
                 }

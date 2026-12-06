@@ -132,8 +132,8 @@ export const relayContext = (msg) => quotableRelayTarget(msg)?.holder?.contextIn
  * Puts the fake quote on a relayed message. The real quoted command is replaced by the card, and the
  * other context fields (forward header, mentions, expiration) are kept. Mutates and returns `msg`.
  */
-export function applyFakeQRelay(msg, card = null) {
-    if (!isFakeQEnabled()) return msg;
+export function applyFakeQRelay(msg, card = null, { force = false } = {}) {
+    if (!force && !isFakeQEnabled()) return msg;
     const target = quotableRelayTarget(msg);
     if (!target) return msg;
     const { stanzaId, participant, quotedMessage, ...rest } = target.holder.contextInfo || {};
