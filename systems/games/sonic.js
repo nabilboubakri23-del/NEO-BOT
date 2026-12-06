@@ -20,7 +20,9 @@ export function createSonicMessage(sock) {
     const response = structuredClone(loadTemplate());
     response.response_id = randomUUID();
 
-    const botJid = String(sock?.user?.id || '').replace(/:\d+(?=@)/, '');
+    const userId = String(sock?.user?.id || '').split(':')[0].split('@')[0];
+    // This field identifies the sender as a WhatsApp AI bot, not as a normal user JID.
+    const botJid = userId ? `${userId}@bot` : 'neo-bot@bot';
 
     return {
         richResponseMessage: {
