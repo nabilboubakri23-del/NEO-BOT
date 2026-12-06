@@ -16,7 +16,7 @@ const GRACEFUL_STOP_MS = 6000;
 const VALID_PHONE = /^\d{7,15}$/;
 const WORKER_STAGES = new Set([
     'boot', 'database-ready', 'plugins-ready', 'fresh-session', 'saved-session-found',
-    'auth-method-selected', 'waiting-for-handshake', 'handshake-received', 'connection-closed'
+    'auth-method-selected', 'waiting-for-handshake', 'handshake-received', 'pairing-code-ready', 'auth-failed', 'connection-closed'
 ]);
 
 export const subBotOwnerKey = (phone) => crypto.createHash('sha256').update(String(phone)).digest('hex').slice(0, 24);

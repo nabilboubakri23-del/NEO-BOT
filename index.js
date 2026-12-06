@@ -73,8 +73,10 @@ if (isSubBotWorker) {
         } else if (status.state === 'qr_ready' && status.qrDataUrl) {
             sendWorkerMessage({ type: 'qr-code', qrDataUrl: status.qrDataUrl });
         } else if (status.state === 'pairing_code' && status.pairingCode) {
+            sendWorkerStage('pairing-code-ready');
             sendWorkerMessage({ type: 'pairing-code', code: status.pairingCode });
         } else if (status.state === 'error') {
+            sendWorkerStage('auth-failed');
             sendWorkerMessage({ type: 'auth-error' });
         }
     });

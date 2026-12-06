@@ -243,9 +243,11 @@ class ConnectionManager extends EventEmitter {
                 this.emit('auth-required');
                 return;
             }
+            const firstHandshakeEvent = !this.authHandshakeReceived;
             this.authHandshakeReceived = true;
             this.preHandshakeStrikes = 0;
-            this.emit('auth-handshake', { method: choice.method });
+            // Baileys sends a fresh qr event every ~20s while it waits for the link: report the handshake once.
+            if (firstHandshakeEvent) this.emit('auth-handshake', { method: choice.method });
             if (choice.method === 'qr') {
                 await handleQr(qr);
             } else if (choice.method === 'phone' && !this.pairingRequested && !sock.authState.creds.registered) {
