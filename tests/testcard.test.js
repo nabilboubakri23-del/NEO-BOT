@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeSock, OWNER } from './helpers.js';
 
-const { default: card, buildCardQuote } = await import('../commands/system/card.js');
+const { default: card, buildCardQuote } = await import('../commands/system/test.js');
 
 const msg = (over = {}) => ({ chat: '120363000000000000@g.us', senderNumber: OWNER, reply: async () => {}, ...over });
 
@@ -18,18 +18,12 @@ test('card falls back to waid 0 when the number is unknown', () => {
     assert.match(q.message.contactMessage.vcard, /waid=0:/);
 });
 
-test('card sends with the picture when available', async () => {
+test('test card sends at once and never looks up the profile picture', async () => {
     const sock = fakeSock();
-    sock.profilePictureUrl = async () => 'https://pps.whatsapp.net/x.jpg';
+    let looked = 0;
+    sock.profilePictureUrl = async () => { looked += 1; return new Promise(() => {}); }; // would hang forever
     await card.execute(sock, msg());
+    assert.equal(looked, 0);
     assert.equal(sock.sent.length, 1);
-    assert.equal(sock.sent[0].content.contextInfo.externalAdReply.thumbnailUrl, 'https://pps.whatsapp.net/x.jpg');
-});
-
-test('card still sends when the profile picture is hidden', async () => {
-    const sock = fakeSock();
-    sock.profilePictureUrl = async () => { throw new Error('not-authorized'); };
-    await card.execute(sock, msg());
-    assert.equal(sock.sent.length, 1);
-    assert.equal(sock.sent[0].content.contextInfo.externalAdReply.thumbnailUrl, undefined);
+    assert.equal(card.name, 'test');
 });
