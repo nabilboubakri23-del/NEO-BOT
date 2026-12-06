@@ -158,3 +158,24 @@ test('upsert emits new status updates separately and never routes them as chat m
   }
   assert.deepEqual(seen, ['notify:status-new']);
 });
+
+test('upsert preserves message order within one chat while dispatching through the queue', async () => {
+  const seen = [];
+  const remove = events.on('message', async ({ message }) => {
+    if (message.text === 'first') await new Promise((resolve) => setTimeout(resolve, 10));
+    seen.push(message.text);
+    return false;
+  });
+  try {
+    await handleUpsert(socket(), {
+      type: 'notify',
+      messages: [
+        rawMessage('handler-order-first', { conversation: 'first' }),
+        rawMessage('handler-order-second', { conversation: 'second' })
+      ]
+    });
+  } finally {
+    remove();
+  }
+  assert.deepEqual(seen, ['first', 'second']);
+});

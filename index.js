@@ -26,6 +26,7 @@ import { loadPokemon } from './systems/pokemon/pokemonStore.js';
 import { loadXp } from './systems/xp/xpStore.js';
 import subBotManager from './systems/subbots/subBotManager.js';
 import { attachGroupWatch, loadGroupWatch } from './systems/groupWatch/index.js';
+import { loadSpeedMode } from './systems/performance/speedMode.js';
 
 const log = logger.child({ module: 'main' });
 const isSubBotWorker = config.subBot.worker;
@@ -167,7 +168,7 @@ const main = async () => {
     if (!isSubBotWorker) await subBotManager.init();
     await initOwners(); // owners live in the database: survive redeploys
     if (!isSubBotWorker) await applySavedChanges().catch((error) => log.error(`Saved code changes not applied: ${describeError(error)}`)); // child bots never apply shared code changes
-    await Promise.all([loadSettings(), loadUsers(), loadStats(), loadPermissions(), loadModeration(), loadEconomy(), loadXp(), loadGroupWatch()]);
+    await Promise.all([loadSettings(), loadUsers(), loadStats(), loadPermissions(), loadModeration(), loadEconomy(), loadXp(), loadGroupWatch(), loadSpeedMode()]);
     await loadPokemon().catch((error) => log.error(`Pokemon data preload failed: ${describeError(error)}`));
     installModerationGuard(); // before plugins, so removed messages never reach plugin hooks
     pluginManager.attach(commandHandler);
