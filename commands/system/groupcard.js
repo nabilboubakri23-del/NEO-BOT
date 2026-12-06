@@ -1,13 +1,25 @@
 /**
  * .gcard [@user]
  *
- * Sends a genuine group-invite message card. The selected user's profile
- * picture is embedded as the card thumbnail; it is static for every viewer.
- * This does NOT make WhatsApp display each recipient's own local avatar and
- * does not create a verified badge.
+ * Sends a real group-invite message with the selected account's profile
+ * thumbnail. The thumbnail is static for all group members.
  */
+import crypto from 'node:crypto';
+
 const MAX_THUMBNAIL_BYTES = 256 * 1024;
-const PICTURE_TIMEOUT_MS = 2500;
+const PROFILE_TIMEOUT_MS = 5000;
+const GROUP_DATA_TIMEOUT_MS = 8000;
+const SEND_TIMEOUT_MS = 12000;
+
+function withTimeout(promise, ms, label) {
+    let timer;
+    return Promise.race([
+        Promise.resolve(promise),
+        new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+        })
+    ]).finally(() => clearTimeout(timer));
+}
 
 function getTargetJid(message) {
     const mentioned = message?.mentionedJid;
@@ -18,24 +30,40 @@ function getTargetJid(message) {
 async function getThumbnail(sock, jid) {
     if (!jid) return undefined;
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PICTURE_TIMEOUT_MS);
-
+    let url;
     try {
-        const url = await sock.profilePictureUrl(jid, 'image');
-        if (!url) return undefined;
+        // Bound profilePictureUrl itself; the previous timeout only covered fetch(),
+        // so this request could hold the command open until the socket disconnected.
+        url = await withTimeout(
+            sock.profilePictureUrl(jid, 'image'),
+            PROFILE_TIMEOUT_MS,
+            'Profile-picture lookup'
+        );
+    } catch {
+        return undefined;
+    }
+    if (!url) return undefined;
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PROFILE_TIMEOUT_MS);
+    try {
         const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) return undefined;
-
         const bytes = Buffer.from(await response.arrayBuffer());
-        if (!bytes.length || bytes.length > MAX_THUMBNAIL_BYTES) return undefined;
-
-        return bytes;
+        return bytes.length > 0 && bytes.length <= MAX_THUMBNAIL_BYTES ? bytes : undefined;
     } catch {
         return undefined;
     } finally {
         clearTimeout(timer);
+    }
+}
+
+async function safeReply(message, text) {
+    try {
+        await message.reply(text);
+    } catch {
+        // The WhatsApp transport may already be reconnecting; do not turn a
+        // handled send failure into a second misleading command exception.
     }
 }
 
@@ -52,28 +80,38 @@ export default {
     async execute(sock, message) {
         const chat = message?.chat || message?.key?.remoteJid;
         if (!chat || !chat.endsWith('@g.us')) {
-            return message.reply('This command works only in groups.');
+            return safeReply(message, 'This command works only in groups.');
         }
 
         const targetJid = getTargetJid(message);
         if (!targetJid) {
-            return message.reply('Could not resolve the target WhatsApp account.');
+            return safeReply(message, 'Could not resolve the target WhatsApp account.');
         }
 
         let metadata;
         let inviteCode;
-
         try {
-            [metadata, inviteCode] = await Promise.all([
-                sock.groupMetadata(chat),
-                sock.groupInviteCode(chat)
-            ]);
-        } catch {
-            return message.reply('Could not retrieve the group invite. The bot may need group-admin permissions.');
+            [metadata, inviteCode] = await withTimeout(
+                Promise.all([
+                    sock.groupMetadata(chat),
+                    sock.groupInviteCode(chat)
+                ]),
+                GROUP_DATA_TIMEOUT_MS,
+                'Group invite data request'
+            );
+        } catch (error) {
+            const reason = error?.message || String(error);
+            console.error('[gcard] Group data request failed:', reason);
+            return safeReply(
+                message,
+                reason.includes('timed out')
+                    ? 'WhatsApp did not return the group invite data in time. Try again after the connection is stable.'
+                    : 'Could not retrieve the group invite. Check the bot connection and group permissions.'
+            );
         }
 
         if (!inviteCode) {
-            return message.reply('WhatsApp did not return a group invite code.');
+            return safeReply(message, 'WhatsApp did not return a group invite code.');
         }
 
         const thumbnail = await getThumbnail(sock, targetJid);
@@ -89,14 +127,28 @@ export default {
         };
 
         try {
-            return await sock.sendMessage(chat, {
-                groupInviteMessage: inviteMessage,
-                ...(targetJid.includes('@s.whatsapp.net')
-                    ? { mentions: [targetJid] }
-                    : {})
-            });
+            // Use the library's sendMessage pipeline so it creates the WA message,
+            // assigns its ID, and relays it through the active Signal session.
+            return await withTimeout(
+                sock.sendMessage(chat, {
+                    groupInviteMessage: inviteMessage,
+                    ...(targetJid.includes('@s.whatsapp.net') ? { mentions: [targetJid] } : {})
+                }),
+                SEND_TIMEOUT_MS,
+                'Group-card send'
+            );
         } catch (error) {
-            return message.reply('Could not send the group card. Check the bot logs for the underlying error.');
+            const reason = error?.message || String(error);
+            console.error('[gcard] Send failed:', reason);
+
+            if (/connection closed|socket|timed out/i.test(reason)) {
+                return safeReply(
+                    message,
+                    'The WhatsApp connection closed or timed out while sending. The bot is reconnecting; retry .gcard after it is online.'
+                );
+            }
+
+            return safeReply(message, `Could not send the group card: ${reason.slice(0, 160)}`);
         }
     }
 };
