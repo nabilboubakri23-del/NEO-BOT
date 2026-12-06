@@ -312,6 +312,7 @@ class SubBotManager {
             case 'auth-error':
                 if (entry.state !== 'connected') {
                     entry.state = 'failed';
+                    if (typeof message.reason === 'string' && message.reason.trim()) entry.failureReason = message.reason.replace(/\s+/g, ' ').trim().slice(0, 200);
                     delete entry.pairingCode;
                     delete entry.qrDataUrl;
                     await this.#save();

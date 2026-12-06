@@ -36,3 +36,11 @@ test('sub-bot control API: token, start, status, stop', async () => {
     assert.equal((await call('POST', '/api/subbots/start', { ownerNumber: '212600000000', method: 'sms' })).status, 400);
     assert.deepEqual((await call('POST', '/api/subbots/stop', { ownerNumber: '212600000000' })).body, { ok: true, found: true });
 });
+
+test('sub-bot control API: a failed link returns the exact reason', async () => {
+    fake.entry = { ownerNumber: '212600000000', method: 'phone', state: 'failed', failureReason: 'Pairing request failed: rate-overlimit.', createdAt: 1 };
+    const body = (await call('GET', '/api/subbots/status?ownerNumber=212600000000')).body;
+    assert.equal(body.session.state, 'failed');
+    assert.equal(body.session.message, 'Pairing request failed: rate-overlimit.');
+    assert.equal(body.session.pairingCode, null);
+});

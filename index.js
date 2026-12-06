@@ -66,8 +66,19 @@ const closeSubBotWorker = (reason, { logout = false, exitCode = 0 } = {}) => {
     return workerShutdown;
 };
 
+/** One complete link attempt: report the exact reason to the manager (it reaches the site) and stop. No retries. */
+let subBotLinked = false;
+const failSubBotLink = (reason) => {
+    if (subBotLinked || workerShutdown) return;
+    const text = String(reason || 'Linking failed for an unknown reason.').replace(/[^\p{L}\p{N} .,:;()'\/_-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+    log.warn({ reason: text }, 'Sub-bot link failed; stopping after a single attempt.');
+    sendWorkerMessage({ type: 'auth-error', reason: text });
+    closeSubBotWorker('auth-failed', { logout: true }).catch(() => {});
+};
+
 if (isSubBotWorker) {
     authentication.on('status', (status) => {
+        if (status.state === 'connected') subBotLinked = true;
         if (status.state === 'waiting_qr') {
             sendWorkerStage('waiting-for-handshake');
         } else if (status.state === 'qr_ready' && status.qrDataUrl) {
@@ -77,11 +88,18 @@ if (isSubBotWorker) {
             sendWorkerMessage({ type: 'pairing-code', code: status.pairingCode });
         } else if (status.state === 'error') {
             sendWorkerStage('auth-failed');
-            sendWorkerMessage({ type: 'auth-error' });
+            failSubBotLink(status.error);
         }
     });
     connectionManager.on('auth-handshake', ({ method }) => sendWorkerStage('handshake-received', { method }));
-    connectionManager.on('transport-close', ({ disconnectStatus, reason }) => sendWorkerStage('connection-closed', { disconnectStatus, reason }));
+    connectionManager.on('transport-close', ({ disconnectStatus, reason, wasAuthenticating }) => {
+        sendWorkerStage('connection-closed', { disconnectStatus, reason });
+        // 515 (restart required) is the normal step right after a successful link; any other close
+        // while still linking is a failed attempt, so report it instead of retrying quietly.
+        if (wasAuthenticating && !subBotLinked && disconnectStatus !== 515) {
+            failSubBotLink(`WhatsApp closed the connection before the link finished (${reason}${disconnectStatus ? `, code ${disconnectStatus}` : ''}).`);
+        }
+    });
     process.on('message', (message) => {
         if (message?.type === 'shutdown') closeSubBotWorker(message.reason || 'requested', { logout: true }).catch(() => {});
         if (message?.type === 'suspend') closeSubBotWorker('host-shutdown').catch(() => {});
@@ -90,8 +108,7 @@ if (isSubBotWorker) {
     const authDeadline = Number(process.env.SUBBOT_AUTH_DEADLINE || 0);
     if (authDeadline > Date.now()) {
         workerDeadlineTimer = setTimeout(() => {
-            sendWorkerMessage({ type: 'auth-error' });
-            closeSubBotWorker('pairing-timeout', { logout: true }).catch(() => {});
+            failSubBotLink('The code expired: the number was not linked within 10 minutes.');
         }, authDeadline - Date.now());
         workerDeadlineTimer.unref?.();
     }
@@ -202,6 +219,7 @@ const main = async () => {
         }
     });
     connectionManager.on('auth-required', () => {
+        if (isSubBotWorker) return failSubBotLink(authentication.status.error || 'Linking failed.'); // never re-ask or retry in a worker
         authAttempts += 1;
         log.warn('Returning to authentication selection.');
         // Env-based method is retried at most 3 times, then the user is asked interactively.

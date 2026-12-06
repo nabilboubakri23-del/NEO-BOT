@@ -40,6 +40,7 @@ export const publicSession = (entry) => entry ? {
     pairingCode: entry.state === 'pairing' && entry.method !== 'qr' ? entry.pairingCode || null : null,
     message: entry.state === 'pairing' ? entry.method === 'qr' ? 'Open WhatsApp > Linked devices > Link a device, then scan this QR code.'
         : 'WhatsApp > Linked devices > Link with phone number, then enter the code.'
+        : entry.state === 'failed' && entry.failureReason ? entry.failureReason
         : entry.state === 'failed' && entry.lastError ? `Worker error: ${entry.lastError}` : null
 } : null;
 
