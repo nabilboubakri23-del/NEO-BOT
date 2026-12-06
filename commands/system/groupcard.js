@@ -4,8 +4,6 @@
  * Sends a real group-invite message with the selected account's profile
  * thumbnail. The thumbnail is static for all group members.
  */
-import crypto from 'node:crypto';
-
 const MAX_THUMBNAIL_BYTES = 256 * 1024;
 const PROFILE_TIMEOUT_MS = 5000;
 const GROUP_DATA_TIMEOUT_MS = 8000;
@@ -127,15 +125,16 @@ export default {
         };
 
         try {
-            // Use the library's sendMessage pipeline so it creates the WA message,
-            // assigns its ID, and relays it through the active Signal session.
+            // This raoltech Baileys revision does not accept a prebuilt
+            // groupInviteMessage through sendMessage(). Its sendMessage API
+            // expects the high-level "groupInvite" input; passing the raw proto
+            // field is misclassified by the media/content pipeline and throws
+            // "Invalid media type". Relay the already-built WA proto message
+            // directly instead. relayMessage generates an ID when omitted.
             return await withTimeout(
-                sock.sendMessage(chat, {
-                    groupInviteMessage: inviteMessage,
-                    ...(targetJid.includes('@s.whatsapp.net') ? { mentions: [targetJid] } : {})
-                }),
+                sock.relayMessage(chat, { groupInviteMessage: inviteMessage }, {}),
                 SEND_TIMEOUT_MS,
-                'Group-card send'
+                'Group-card relay'
             );
         } catch (error) {
             const reason = error?.message || String(error);
