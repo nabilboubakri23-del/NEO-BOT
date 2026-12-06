@@ -37,6 +37,12 @@ const VERSION_FETCH_TIMEOUT_MS = 5000;
 // them (e.g. 405), rapid retries deepen the rate limit, so these delays are long and few.
 const PRE_HANDSHAKE_RETRY_DELAYS_MS = [30_000, 150_000];
 
+// Verified live from https://web.whatsapp.com/sw.js (client_revision) on 2026-12-06.
+// Final fallback so a fresh deploy can always start even when every remote source
+// fails and the disk cache was wiped by the redeploy. Can go stale over time: if
+// WhatsApp refuses it (405), the existing retry handling applies.
+const LAST_KNOWN_GOOD_VERSION = [2, 3000, 1057602794];
+
 export const nextPreHandshakeDelay = (strikes) => PRE_HANDSHAKE_RETRY_DELAYS_MS[strikes - 1] ?? null;
 
 export const shouldRetryAuthHandshake = ({ wasAuthenticating, registered, handshakeReceived }) =>
@@ -67,9 +73,12 @@ const writeCachedVersion = async (cachePath, version) => {
 
 /**
  * Resolves a WhatsApp Web version that WhatsApp currently accepts, in order:
- * WhatsApp-direct lookup → Baileys' GitHub constant → last known-good version on disk.
- * Never returns the library's bundled default: WhatsApp refuses stale defaults with 405,
- * so connecting with one starts a doomed handshake loop. Returns null when nothing is known.
+ * WhatsApp-direct lookup → Baileys' GitHub constant → last known-good version on disk
+ * → embedded last-known-good constant. Never returns the library's bundled default:
+ * WhatsApp refuses stale defaults with 405, so connecting with one starts a doomed
+ * handshake loop. The embedded fallback exists so a fresh deploy always starts even
+ * when every remote source is down and the cache is wiped; if it ever goes stale the
+ * handshake gets a 405 and the existing retry path applies.
  */
 export const resolveWhatsAppVersion = async ({ fetchWa = fetchLatestWaWebVersion, fetchBaileys = fetchLatestBaileysVersion, cachePath = VERSION_CACHE_PATH } = {}) => {
     const sources = [['whatsapp', fetchWa], ['baileys-github', fetchBaileys]];
@@ -83,7 +92,8 @@ export const resolveWhatsAppVersion = async ({ fetchWa = fetchLatestWaWebVersion
         } catch { /* try the next source */ }
     }
     const cached = await readCachedVersion(cachePath);
-    return cached ? { version: cached, source: 'cache' } : null;
+    if (cached) return { version: cached, source: 'cache' };
+    return { version: LAST_KNOWN_GOOD_VERSION, source: 'embedded' };
 };
 
 /**
